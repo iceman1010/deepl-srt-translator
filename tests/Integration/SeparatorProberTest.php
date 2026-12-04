@@ -1,0 +1,152 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DeeplSrtTranslator\Tests\Integration;
+
+use DeeplSrtTranslator\DeeplClient;
+use DeeplSrtTranslator\SeparatorProber;
+use DeeplSrtTranslator\Tests\MockServer;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Separator probing against the mock server: candidate selection, cache
+ * behavior, and the failure modes that disqualify a candidate.
+ */
+final class SeparatorProberTest extends TestCase
+{
+    private string $cacheFile;
+
+    protected function setUp(): void
+    {
+        MockServer::reset();
+        $this->cacheFile = tempnam(sys_get_temp_dir(), 'dst-probe-');
+    }
+
+    protected function tearDown(): void
+    {
+        @unlink($this->cacheFile);
+    }
+
+    public static function setUpBeforeClass(): void
+    {
+        MockServer::url();
+    }
+
+    private function prober(): SeparatorProber
+    {
+        return new SeparatorProber(
+            new DeeplClient('mock-key', MockServer::url(), ['retry_base_delay' => 0.01]),
+            $this->cacheFile,
+        );
+    }
+
+    private function translateHits(): int
+    {
+        return (int) (MockServer::state()['counters']['translate_hits'] ?? 0);
+    }
+
+    public function testPicksTheFirstSurvivingCandidate(): void
+    {
+        $result = $this->prober()->probe(['DE'], false, null, true);
+
+        self::assertSame('|', $result['separator']);
+        self::assertSame(['DE'], $result['targets']);
+        self::assertTrue($result['newlines_preserved']);
+        self::assertArrayHasKey('|', $result['details']);
+        self::assertTrue($result['details']['|']['targets']['DE']['ok']);
+    }
+
+    public function testStopsAtFirstSuccessInRuntimeMode(): void
+    {
+        $result = $this->prober()->probe(['DE']);
+
+        self::assertSame('|', $result['separator']);
+        self::assertCount(1, $result['details']); // only the winner was probed
+    }
+
+    public function testResultIsCachedPerKeyAndTargets(): void
+    {
+        $first = $this->prober()->probe(['DE'], false, null, true);
+        $hitsAfterFirst = $this->translateHits();
+
+        $second = $this->prober()->probe(['DE']);
+
+        self::assertSame($hitsAfterFirst, $this->translateHits()); // no new requests
+        self::assertSame($first['separator'], $second['separator']);
+        self::assertSame($first['checked_at'], $second['checked_at']);
+
+        // different targets: no cache hit, probes again (candidate + newline check)
+        $this->prober()->probe(['FR']);
+        self::assertSame($hitsAfterFirst + 2, $this->translateHits());
+    }
+
+    public function testForceRerunsDespiteCache(): void
+    {
+        $this->prober()->probe(['DE']);
+        $hits = $this->translateHits();
+
+        $this->prober()->probe(['DE'], true);
+
+        self::assertSame($hits + 2, $this->translateHits());
+    }
+
+    public function testLostSeparatorDisqualifiesCandidateAndMovesOn(): void
+    {
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '|', 'key' => 'mock-key']);
+
+        $result = $this->prober()->probe(['DE'], true, null, true);
+
+        self::assertSame('¶', $result['separator']); // '|' failed, '¶' is next
+        $reason = $result['details']['|']['targets']['DE']['reason'];
+        self::assertStringContainsString('mismatch', $reason);
+    }
+
+    public function testEchoedTranslationDisqualifiesEveryCandidate(): void
+    {
+        MockServer::setState(['behavior' => 'echo', 'key' => 'mock-key']);
+
+        $result = $this->prober()->probe(['DE'], true, null, true);
+
+        self::assertNull($result['separator']);
+        self::assertNull($this->prober()->cached()); // failures are not cached
+    }
+
+    public function testNewlineCollapseIsReportedButDoesNotBlockPipes(): void
+    {
+        MockServer::setState(['behavior' => 'collapse_newlines', 'key' => 'mock-key']);
+
+        $result = $this->prober()->probe(['DE'], false, null, true);
+
+        self::assertSame('|', $result['separator']); // canaries carry no newlines
+        self::assertFalse($result['newlines_preserved']);
+        // the newline candidate itself must have failed the count check
+        self::assertFalse($result['details']['newline (\n)']['targets']['DE']['ok']);
+    }
+
+    public function testNewlineSeparatorOnlyPassesWhenNewlinesSurvive(): void
+    {
+        $result = $this->prober()->probe(['DE'], true, ["\n"]);
+
+        self::assertSame("\n", $result['separator']);
+        self::assertTrue($result['newlines_preserved']);
+    }
+
+    public function testCachedAccessorReturnsNullWithoutProbe(): void
+    {
+        $prober = $this->prober();
+
+        self::assertNull($prober->cached());
+    }
+
+    public function testCachedAccessorReturnsResultAfterProbe(): void
+    {
+        $prober = $this->prober();
+        $prober->probe(['DE']);
+
+        $cached = $prober->cached();
+
+        self::assertNotNull($cached);
+        self::assertSame('|', $cached['separator']);
+    }
+}

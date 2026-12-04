@@ -1,0 +1,320 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DeeplSrtTranslator\Tests\Integration;
+
+use DeeplSrtTranslator\BatchPlanner;
+use DeeplSrtTranslator\CaptionTranslator;
+use DeeplSrtTranslator\DeeplClient;
+use DeeplSrtTranslator\DeeplQuotaExceededException;
+use DeeplSrtTranslator\SeparatorProber;
+use DeeplSrtTranslator\SubtitlesBridge;
+use DeeplSrtTranslator\Tests\MockServer;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Whole-pipeline tests: real SRT/VTT fixtures, mock DeepL server, real
+ * files written. Verifies the core promise - 1:1 cue mapping with
+ * timings that DeepL never saw.
+ */
+final class CaptionTranslatorTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        MockServer::reset();
+    }
+
+    public static function setUpBeforeClass(): void
+    {
+        MockServer::url();
+    }
+
+    private function translator(?string $cacheFile = null): CaptionTranslator
+    {
+        $client = new DeeplClient('mock-key', MockServer::url(), ['retry_base_delay' => 0.01]);
+
+        return new CaptionTranslator($client, new SeparatorProber($client, $cacheFile));
+    }
+
+    private function tempOutput(string $ext = 'srt'): string
+    {
+        return tempnam(sys_get_temp_dir(), 'dst-out-') . '.' . $ext;
+    }
+
+    private function fixture(string $name): string
+    {
+        return __DIR__ . '/../fixtures/' . $name;
+    }
+
+    public function testJoinedModeTranslatesEveryCueWithIdenticalTimings(): void
+    {
+        $input = $this->fixture('basic.srt');
+        $output = $this->tempOutput();
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            // the mock only marks the first/last cue of a joined batch, so
+            // middle cues translate "identically" - retry behavior is
+            // covered separately by testEchoedTranslationTriggersFallback
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame('joined', $data['mode']);
+        self::assertSame(8, $data['cues_translated']);
+        self::assertSame(8, $data['cues_total']);
+        self::assertSame(1, $data['batches']);
+        self::assertSame(1, $data['requests']);
+        self::assertSame(0, $data['requests_fallback']);
+        self::assertGreaterThan(0, $data['billed_characters']);
+        self::assertFileExists($output);
+
+        // the promise: timings are 1:1 with the input
+        $bridge = new SubtitlesBridge();
+        $inputCues = $bridge->load($input);
+        $outputCues = $bridge->load($output);
+        self::assertCount(count($inputCues), $outputCues);
+        foreach ($inputCues as $i => $cue) {
+            self::assertEqualsWithDelta($cue['start'], $outputCues[$i]['start'], 0.001, "start of cue #{$i}");
+            self::assertEqualsWithDelta($cue['end'], $outputCues[$i]['end'], 0.001, "end of cue #{$i}");
+        }
+
+        // and the text actually went through the (mock) engine
+        self::assertStringStartsWith('»', $outputCues[0]['lines'][0]);
+        unlink($output);
+    }
+
+    public function testOnlyCaptionTextIsEverSent(): void
+    {
+        $output = $this->tempOutput();
+        $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $body = MockServer::state()['last_request']['body'];
+        $sent = implode("\n", $body['text']);
+        // timings and cue numbers must never appear in the request
+        self::assertStringNotContainsString('-->', $sent);
+        self::assertStringNotContainsString('00:00', $sent);
+        self::assertStringNotContainsString("\n1\n", "\n" . $sent . "\n");
+        unlink($output);
+    }
+
+    public function testJoinedBatchFallsBackToMultiWhenSeparatorIsLost(): void
+    {
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['requests_fallback']);
+        self::assertSame(2, $data['requests']); // joined attempt + multi retry
+        self::assertSame(8, $data['cues_translated']);
+        self::assertStringContainsString('separator split mismatch', implode("\n", $data['warnings']));
+        unlink($output);
+    }
+
+    public function testEchoedTranslationTriggersFallback(): void
+    {
+        MockServer::setState(['behavior' => 'echo', 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['requests_fallback']);
+        // joined (echo) + multi (echo) + identical-retry round (echo)
+        self::assertSame(3, $data['requests']);
+        self::assertSame(8, $data['cues_identical']);
+        self::assertSame(8, $data['cues_translated']);
+        unlink($output);
+    }
+
+    public function testMultiModeSendsCaptionArrayWithContext(): void
+    {
+        // 60 cues => two batches (50 + 10); the second batch must carry
+        // the surrounding captions as context (unbilled, per the API)
+        $cues = [];
+        foreach (range(1, 60) as $i) {
+            $cues[] = ['start' => (float) $i, 'end' => (float) $i + 1, 'lines' => ["Synthetic caption number {$i}."]];
+        }
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        $this->translator()->translateFile($input, $output, 'DE', 'EN', ['mode' => 'multi']);
+
+        $body = MockServer::state()['last_request']['body'];
+        self::assertIsArray($body['text']);
+        self::assertCount(10, $body['text']); // second batch
+        self::assertSame('Synthetic caption number 51.', $body['text'][0]);
+        self::assertNotSame('', $body['context']);
+        self::assertStringContainsString('Synthetic caption number 49.', $body['context']);
+        unlink($input);
+        unlink($output);
+    }
+
+    public function testMultiModeSplitsIntoBatchesOf50(): void
+    {
+        // build a 120-cue synthetic file
+        $cues = [];
+        foreach (range(1, 120) as $i) {
+            $cues[] = ['start' => (float) $i, 'end' => (float) $i + 1, 'lines' => ["Synthetic caption number {$i}."]];
+        }
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', ['mode' => 'multi']);
+
+        $data = $result->toArray();
+        self::assertSame(120, $data['cues_translated']);
+        self::assertSame(3, $data['batches']);
+        $lastBody = MockServer::state()['last_request']['body'];
+        self::assertLessThanOrEqual(BatchPlanner::MAX_TEXTS_PER_REQUEST, count($lastBody['text']));
+        unlink($input);
+        unlink($output);
+    }
+
+    public function testEmptyCuesAreDroppedFromOutput(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('empty-cues.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $data = $result->toArray();
+        self::assertSame(3, $data['cues_translated']);
+        $outputCues = (new SubtitlesBridge())->load($output);
+        self::assertCount(3, $outputCues);
+        self::assertStringStartsWith('»', $outputCues[0]['lines'][0]);
+        self::assertStringEndsWith('text.', $outputCues[0]['lines'][0]);
+        unlink($output);
+    }
+
+    public function testQuotaExceededAbortsTheRun(): void
+    {
+        MockServer::setState(['behavior' => 'status_always', 'status' => 456, 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $this->expectException(DeeplQuotaExceededException::class);
+        try {
+            $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+        } finally {
+            self::assertFileDoesNotExist($output);
+            @unlink($output);
+        }
+    }
+
+    public function testDryRunMakesNoRequestsAndWritesNoFile(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile(
+            $this->fixture('basic.srt'),
+            $output,
+            'DE',
+            'EN',
+            ['separator' => '¶', 'dry_run' => true],
+        );
+
+        $data = $result->toArray();
+        self::assertSame(0, $data['requests']);
+        self::assertSame(8, $data['cues_total']);
+        self::assertSame(8, $data['cues_translated']); // planned, not executed
+        self::assertFileDoesNotExist($output);
+    }
+
+    public function testSameSourceAndTargetLanguageWarns(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'EN-GB', 'EN', ['separator' => '¶']);
+
+        $warnings = implode("\n", $result->toArray()['warnings']);
+        self::assertStringContainsString('are the same', $warnings);
+        unlink($output);
+    }
+
+    public function testMultilineCuesKeepTheirLineStructure(): void
+    {
+        $output = $this->tempOutput();
+
+        $this->translator()->translateFile($this->fixture('multiline.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $cues = (new SubtitlesBridge())->load($output);
+        self::assertCount(5, $cues);
+        self::assertCount(2, $cues[0]['lines']);
+        self::assertCount(2, $cues[1]['lines']);
+        // the mock wraps the whole joined batch: the leading marker lands on
+        // the first cue, the trailing one on the last
+        self::assertSame('»I told you', $cues[0]['lines'][0]);
+        self::assertSame('not to touch anything here.', $cues[0]['lines'][1]);
+        self::assertSame('the whole manual first.«', $cues[4]['lines'][1]);
+        unlink($output);
+    }
+
+    public function testVttInputTranslatesToSrtOutput(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.vtt'), $output, 'DE', 'EN', ['separator' => '¶']);
+
+        self::assertSame('srt', $result->toArray()['format']);
+        $cues = (new SubtitlesBridge())->load($output);
+        self::assertCount(3, $cues);
+        unlink($output);
+    }
+
+    public function testExplicitSeparatorCollidingWithTextFallsBackToAnotherCandidate(): void
+    {
+        // craft a file that actually contains the separator character
+        $cues = [
+            ['start' => 1.0, 'end' => 2.0, 'lines' => ['Look at this ¶ symbol in the text.']],
+            ['start' => 2.0, 'end' => 3.0, 'lines' => ['And a plain second cue.']],
+        ];
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $warnings = implode("\n", $result->toArray()['warnings']);
+        self::assertStringContainsString('collides with caption text', $warnings);
+        self::assertSame(2, $result->toArray()['cues_translated']);
+        unlink($input);
+        unlink($output);
+    }
+
+    public function testProbedSeparatorIsUsedAndCachedForTheRuntimeLanguage(): void
+    {
+        $cache = tempnam(sys_get_temp_dir(), 'dst-probe-');
+        $output = $this->tempOutput();
+
+        // no explicit separator: the runtime probe must run against DE (the
+        // file's actual target language) and pick the first surviving candidate
+        $result = $this->translator($cache)->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN');
+
+        $data = $result->toArray();
+        self::assertSame('joined', $data['mode']);
+        self::assertSame('"|"', $data['separator']);
+        self::assertStringContainsString('separator probe selected', implode("\n", $data['warnings']));
+        self::assertFileExists($cache);
+        unlink($output);
+        unlink($cache);
+    }
+
+    public function testSourceCharactersAreCountedOnce(): void
+    {
+        $output = $this->tempOutput();
+        $bridge = new SubtitlesBridge();
+        $input = $this->fixture('basic.srt');
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', ['separator' => '¶']);
+
+        $expected = 0;
+        foreach ($bridge->load($input) as $cue) {
+            $expected += mb_strlen(implode("\n", $cue['lines']));
+        }
+        self::assertSame($expected, $result->toArray()['source_characters']);
+        unlink($output);
+    }
+}

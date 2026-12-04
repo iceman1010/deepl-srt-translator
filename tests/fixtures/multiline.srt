@@ -1,0 +1,24 @@
+1
+00:00:01,000 --> 00:00:03,000
+I told you
+not to touch anything here.
+
+2
+00:00:03,100 --> 00:00:05,000
+But the label said
+it was safe to open.
+
+3
+00:00:05,100 --> 00:00:07,000
+The label was written
+for a different machine.
+
+4
+00:00:07,100 --> 00:00:09,000
+Now we have to explain
+this to the supervisor.
+
+5
+00:00:09,100 --> 00:00:11,000
+Next time, read
+the whole manual first.

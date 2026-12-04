@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Mock of the DeepL REST API for the offline test-suite.
+ *
+ * Behavior is driven by a state JSON file (tests/.mock-state.json), which
+ * the tests control through DeeplSrtTranslator\Tests\MockServer::setState().
+ * The state file also records the last request body, so tests can assert
+ * what was actually sent.
+ *
+ * Behaviors ("behavior" key):
+ *   ok                translate every text: "»<text>«" (preserves everything inside)
+ *   echo              return texts unchanged (passthrough simulation)
+ *   drop_separator    like "ok", but removes the first occurrence of state.separator
+ *   collapse_newlines like "ok", but replaces \n with spaces
+ *   wrong_count       like "ok", but returns one translation fewer than requested
+ *   status_once       respond with state.status (+ Retry-After) for state.times
+ *                     requests, then behave like "ok"
+ *   status_always     always respond with state.status
+ *   corrupt_json      respond 200 with a non-JSON body
+ *
+ * Every /v2/translate response carries "X-Trace-Id: mock-trace-<n>".
+ */
+
+$stateFile = getenv('MOCK_STATE_FILE') ?: __DIR__ . '/../.mock-state.json';
+$state = is_file($stateFile) ? (json_decode((string) file_get_contents($stateFile), true) ?: []) : [];
+
+$method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
+$path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
+
+header('Content-Type: application/json');
+
+/**
+ * @param array<string, string> $extraHeaders
+ */
+function respond(int $status, array|string $body, array $extraHeaders = []): never
+{
+    http_response_code($status);
+    foreach ($extraHeaders as $name => $value) {
+        header($name . ': ' . $value);
+    }
+    if (is_string($body)) {
+        echo $body;
+    } else {
+        echo json_encode($body, JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+}
+
+function persist_state(string $stateFile, array $state): void
+{
+    @file_put_contents($stateFile, json_encode($state, JSON_UNESCAPED_UNICODE));
+}
+
+if ($path === '/health') {
+    respond(200, ['ok' => true]);
+}
+
+// ---- authentication ---------------------------------------------------------
+$expectedKey = $state['key'] ?? 'mock-key';
+$auth = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+if ($auth !== 'DeepL-Auth-Key ' . $expectedKey) {
+    respond(403, ['message' => 'Invalid DeepL-Auth-Key header.']);
+}
+
+// ---- GET endpoints -----------------------------------------------------------
+if ($method === 'GET' && $path === '/v2/usage') {
+    respond(200, $state['usage'] ?? ['character_count' => 1234, 'character_limit' => 500000]);
+}
+
+if ($method === 'GET' && $path === '/v3/languages') {
+    respond(200, [
+        ['language' => 'DE', 'name' => 'German'],
+        ['language' => 'EN-GB', 'name' => 'English (British)'],
+        ['language' => 'EN-US', 'name' => 'English (American)'],
+        ['language' => 'SL', 'name' => 'Slovenian'],
+        ['language' => 'FR', 'name' => 'French'],
+    ]);
+}
+
+// ---- POST /v2/translate --------------------------------------------------------
+if ($method === 'POST' && $path === '/v2/translate') {
+    $body = json_decode((string) file_get_contents('php://input'), true);
+    if (!is_array($body)) {
+        respond(400, ['message' => 'request body is not valid JSON']);
+    }
+    $texts = $body['text'] ?? null;
+    if (!is_array($texts) || $texts === []) {
+        respond(400, ['message' => "Value for 'text' not supported."]);
+    }
+    if (!isset($body['target_lang']) || !is_string($body['target_lang']) || $body['target_lang'] === '') {
+        respond(400, ['message' => "Value for 'target_lang' not supported."]);
+    }
+
+    // count this translate request in the state file
+    $counters = $state['counters'] ?? [];
+    $counters['translate_hits'] = ($counters['translate_hits'] ?? 0) + 1;
+    $state['counters'] = $counters;
+    $state['last_request'] = ['body' => $body, 'path' => '/v2/translate'];
+    persist_state($stateFile, $state);
+
+    $behavior = $state['behavior'] ?? 'ok';
+
+    if ($behavior === 'status_once' || $behavior === 'status_always') {
+        $times = (int) ($state['times'] ?? 1);
+        $failuresSoFar = $counters['translate_hits'] - 1;
+        $shouldFail = $behavior === 'status_always' || $failuresSoFar < $times;
+        if ($shouldFail) {
+            $status = (int) ($state['status'] ?? 429);
+            $headers = [];
+            if (isset($state['retry_after'])) {
+                $headers['Retry-After'] = (string) $state['retry_after'];
+            }
+            respond($status, ['message' => "mock failure status {$status}"], $headers);
+        }
+        // falling through to "ok"
+    }
+
+    if ($behavior === 'corrupt_json') {
+        respond(200, '{"translations": [{"text": "broken', ['X-Trace-Id' => 'mock-trace-corrupt']);
+    }
+
+    $sourceLang = is_string($body['source_lang'] ?? null) ? strtoupper($body['source_lang']) : null;
+    $detected = $sourceLang ?? 'EN';
+
+    $translations = [];
+    $mockTexts = $texts;
+    if ($behavior === 'wrong_count') {
+        array_pop($mockTexts);
+    }
+    foreach ($mockTexts as $text) {
+        $translated = match ($behavior) {
+            'echo' => (string) $text,
+            default => '»' . $text . '«',
+        };
+        if ($behavior === 'drop_separator' && isset($state['separator']) && is_string($state['separator'])) {
+            $pos = strpos($translated, $state['separator']);
+            if ($pos !== false) {
+                $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+            }
+        }
+        if ($behavior === 'collapse_newlines') {
+            $translated = str_replace("\n", ' ', $translated);
+        }
+        $translations[] = [
+            'detected_source_language' => $detected,
+            'text' => $translated,
+            'billed_characters' => mb_strlen((string) $text),
+        ];
+    }
+
+    respond(200, ['translations' => $translations], ['X-Trace-Id' => 'mock-trace-' . $counters['translate_hits']]);
+}
+
+respond(404, ['message' => 'not found']);

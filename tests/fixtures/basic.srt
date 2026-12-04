@@ -1,0 +1,32 @@
+1
+00:00:01,000 --> 00:00:03,500
+Where are the keys?
+
+2
+00:00:03,600 --> 00:00:06,000
+I thought you said
+the meeting was tomorrow.
+
+3
+00:00:06,100 --> 00:00:08,000
+Do not tell me you lost them again!
+
+4
+00:00:08,100 --> 00:00:09,900
+That would be the third time.
+
+5
+00:00:10,000 --> 00:00:12,000
+We need to leave in five minutes.
+
+6
+00:00:12,100 --> 00:00:14,000
+Quiet, both of you.
+
+7
+00:00:14,100 --> 00:00:16,000
+The car is already waiting outside.
+
+8
+00:00:16,100 --> 00:00:18,000
+I will drive today.

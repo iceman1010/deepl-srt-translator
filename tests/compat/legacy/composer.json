@@ -1,0 +1,15 @@
+{
+    "name": "ai-opensubtitles/legacy-subtitles-fixture",
+    "description": "Internal test fixture: pins mantas-done/subtitles 0.3.10 (the legacy static-API line) to verify backwards compatibility of the deepl-srt-translator bridge. Not a publishable package.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "mantas-done/subtitles": "0.3.10"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

@@ -1,0 +1,32 @@
+# Root-level .md files should be excluded and are just for AGENTS
+/*.md
+# ...except the tool's own README (the project deliverable)
+!/README.md
+
+# Subtitle files are copyrighted user content (real uploads + translations)
+# — never commit them, anywhere in this repo.
+*.srt
+*.vtt
+# Exception: synthetic, self-authored test fixtures (no copyrighted content)
+!tests/fixtures/*.srt
+!tests/fixtures/*.vtt
+
+# Anything the example builder fetches f
+examples/*
+
+# Secrets and tool state
+.env
+.env.*
+!.env.example
+var/
+.phpunit.cache/
+.phpunit.cache*/
+tests/.mock-state.json
+
+# Dependencies
+vendor/
+tests/compat/legacy/vendor/
+
+# OS / editor noise
+.DS_Store
+*.swp
