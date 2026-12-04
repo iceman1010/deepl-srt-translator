@@ -275,6 +275,19 @@ final class CliTest extends TestCase
         unlink($output);
     }
 
+    public function testUnsupportedSourceLanguageWarnsAndFallsBackToAuto(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--source-lang=sr', '--target-lang=sl']);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertStringContainsString('unsupported source language "sr"', $result['stderr']);
+        self::assertStringContainsString('auto-detection', $result['stderr']);
+        self::assertFileExists($output);
+        unlink($output);
+    }
+
     public function testHelpExitsZero(): void
     {
         $result = $this->runCli(['help']);

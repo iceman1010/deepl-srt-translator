@@ -112,6 +112,17 @@ final class LangCodes
         }
     }
 
+    public static function isSupportedSource(?string $code): bool
+    {
+        try {
+            self::source($code);
+
+            return true;
+        } catch (\InvalidArgumentException) {
+            return false;
+        }
+    }
+
     /**
      * Base code (first two letters, uppercase) used for same-language checks.
      */

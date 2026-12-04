@@ -89,7 +89,7 @@ Common options (see `deepl-srt-translate help` for all):
 | Option | Meaning |
 |---|---|
 | `--target-lang=de` | target language (ISO or DeepL codes; `en` → `EN-GB` default, `pt` → `PT-BR`) |
-| `--source-lang=en\|auto` | source language, `auto` = DeepL detects (default) |
+| `--source-lang=en\|auto` | source language, `auto` = DeepL detects (default). Languages DeepL cannot accept as `source_lang` (e.g. Serbian) **warn and degrade to auto-detection** instead of failing |
 | `--mode=joined\|multi` | batching strategy (default `joined`) |
 | `--separator="¶"` | force a separator (`\n`, `\u2417`, …) instead of probing |
 | `--no-probe` / `--force-probe` | skip / redo the live separator probe |

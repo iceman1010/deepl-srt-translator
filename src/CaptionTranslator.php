@@ -114,6 +114,15 @@ final class CaptionTranslator
             $data['warnings'][] = 'nothing to translate: the file contains no caption text';
         }
 
+        // DeepL cannot accept every language as source_lang (e.g. Serbian);
+        // refusing would block deliverables that auto-detection handles -
+        // degrade loudly instead of failing (mirrors production behavior)
+        if ($sourceLang !== null && !LangCodes::isSupportedSource($sourceLang)) {
+            $data['warnings'][] = sprintf('source language %s is not supported by DeepL - using auto-detection', $sourceLang);
+            $sourceLang = null;
+            $data['source_language'] = null;
+        }
+
         $sameLanguage = $sourceLang !== null && LangCodes::baseCode($sourceLang) === LangCodes::baseCode($targetLang);
         if ($sameLanguage) {
             $data['warnings'][] = sprintf('source language (%s) and target language (%s) are the same - captions will be echoed', $sourceLang, $targetLang);

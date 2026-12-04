@@ -86,6 +86,18 @@ final class LangCodesTest extends TestCase
         LangCodes::source('xx');
     }
 
+    public function testIsSupportedSource(): void
+    {
+        self::assertTrue(LangCodes::isSupportedSource('en'));
+        self::assertTrue(LangCodes::isSupportedSource('DE'));
+        self::assertTrue(LangCodes::isSupportedSource('auto'));
+        self::assertTrue(LangCodes::isSupportedSource(null));
+        self::assertFalse(LangCodes::isSupportedSource('sr'));
+        self::assertFalse(LangCodes::isSupportedSource('xx'));
+        // source-style variants map onto the base code
+        self::assertTrue(LangCodes::isSupportedSource('EN-GB'));
+    }
+
     public function testBaseCodeComparesLanguages(): void
     {
         self::assertSame('EN', LangCodes::baseCode('EN-GB'));

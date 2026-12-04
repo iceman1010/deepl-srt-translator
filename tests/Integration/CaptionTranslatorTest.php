@@ -156,6 +156,24 @@ final class CaptionTranslatorTest extends TestCase
         unlink($input);
     }
 
+    public function testUnsupportedSourceLanguageDegradesToAutoDetection(): void
+    {
+        // DeepL cannot accept Serbian as source_lang - the translator must
+        // warn and proceed with auto-detection instead of refusing
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'SL', 'sr', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertStringContainsString('source language sr is not supported by DeepL', implode("\n", $data['warnings']));
+        self::assertNull($data['source_language']);
+        self::assertSame(8, $data['cues_translated']);
+        unlink($output);
+    }
+
     private function writeCueFile(int $count): string
     {
         $lines = [];

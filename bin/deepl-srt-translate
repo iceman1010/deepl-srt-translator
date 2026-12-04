@@ -339,7 +339,11 @@ switch ($command) {
         try {
             $sourceLang = LangCodes::source($sourceRaw);
         } catch (\InvalidArgumentException $e) {
-            fail($e->getMessage(), EXIT_USAGE, $asJson);
+            // unsupported source languages degrade to auto-detection rather
+            // than failing (the API cannot accept them; auto-detect is what
+            // the production pipeline does with such uploads)
+            fwrite(STDERR, 'warning: ' . $e->getMessage() . " - using auto-detection\n");
+            $sourceLang = null;
         }
 
         $dryRun = !empty($options['dry-run']);
