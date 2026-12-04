@@ -30,8 +30,8 @@ docs/
 vendor/
 tests/compat/legacy/vendor/
 
-# PHAR build output
-build/
+# PHAR build output (the builder script build/build-phar.php stays tracked)
+build/*.phar
 
 # OS / editor noise
 .DS_Store
