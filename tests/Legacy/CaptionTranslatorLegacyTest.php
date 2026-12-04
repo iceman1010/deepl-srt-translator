@@ -72,7 +72,8 @@ final class CaptionTranslatorLegacyTest extends TestCase
         $result = $this->translator()->translateFile($this->fixture('multiline.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
 
         $data = $result->toArray();
-        self::assertSame(1, $data['requests_fallback']);
+        // parent joined + two half-joins fail, two floor multis translate
+        self::assertSame(3, $data['requests_fallback']);
         self::assertSame(5, $data['cues_translated']);
 
         $cues = (new SubtitlesBridge())->load($output);

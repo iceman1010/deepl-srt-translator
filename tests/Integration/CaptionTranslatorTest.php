@@ -98,7 +98,7 @@ final class CaptionTranslatorTest extends TestCase
         unlink($output);
     }
 
-    public function testJoinedBatchFallsBackToMultiWhenSeparatorIsLost(): void
+    public function testJoinedBatchRecoversViaHalfSplitsWhenSeparatorIsLost(): void
     {
         MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'key' => 'mock-key']);
         $output = $this->tempOutput();
@@ -106,10 +106,11 @@ final class CaptionTranslatorTest extends TestCase
         $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
 
         $data = $result->toArray();
-        self::assertSame(1, $data['requests_fallback']);
-        self::assertSame(2, $data['requests']); // joined attempt + multi retry
+        // parent joined (fail) + two half-joins (fail) + two floor multis
+        self::assertSame(3, $data['requests_fallback']);
+        self::assertSame(5, $data['requests']);
         self::assertSame(8, $data['cues_translated']);
-        self::assertStringContainsString('separator split mismatch', implode("\n", $data['warnings']));
+        self::assertStringContainsString('reducing joined batches to 2000 chars/40 cues', implode("\n", $data['warnings']));
         unlink($output);
     }
 
@@ -126,18 +127,151 @@ final class CaptionTranslatorTest extends TestCase
         ]);
 
         $data = $result->toArray();
-        self::assertSame(1, $data['requests_fallback']);
-        self::assertSame(2, $data['requests']);
+        self::assertSame(3, $data['requests_fallback']);
+        self::assertSame(5, $data['requests']);
         self::assertSame(8, $data['cues_translated']);
         unlink($output);
     }
 
+    public function testLetterlessSourceCuesDoNotTriggerFallback(): void
+    {
+        // music-note captions translate to letterless segments legitimately;
+        // live proxy forensics (#127, 2026-12-04) showed the old blanket
+        // letterless rejection burned recovery requests on perfect batches
+        $cues = [];
+        foreach (range(1, 8) as $i) {
+            $lines = [$i === 4 ? '♪ ♪ ♪' : "Synthetic caption number {$i}."];
+            $cues[] = ['start' => (float) $i, 'end' => (float) $i + 1, 'lines' => $lines];
+        }
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        MockServer::setState(['behavior' => 'ok', 'key' => 'mock-key']);
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['batches']);
+        self::assertSame(0, $data['requests_fallback']);
+        self::assertSame(1, $data['requests']);
+        self::assertSame(8, $data['cues_translated']);
+        unlink($output);
+        unlink($input);
+    }
+
     public function testStickyMultiAfterTwoConsecutiveJoinedFailures(): void
     {
-        // 90 cues -> 3 joined chunks of the default 30; every joined attempt
-        // loses its first separator, so after two consecutive failures the
-        // remaining chunks must go multi directly (no third doomed attempt)
+        // 250 cues of ~30 chars -> 4 joined chunks of 80 under the default
+        // 80-cue cap (the 4000-char budget would allow more); every joined
+        // attempt loses its first separator, so after two consecutive failed
+        // batches the remaining chunks go multi directly (no third doomed
+        // attempt). Sticky chunks are re-planned through multi's 50-text
+        // request cap.
         MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'key' => 'mock-key']);
+        $input = $this->writeCueFile(250);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        // adaptive: b1 (80 cues) fails -> budget halves to 2000/40; b2 (40)
+        // fails too -> sticky multi for the remaining 130 cues
+        self::assertSame(6, $data['batches']);
+        self::assertSame(250, $data['cues_translated']);
+        // b1 + b2: 7 joined failures each; batches 3-6 skip joined entirely
+        self::assertSame(14, $data['requests_fallback']);
+        // b1: 7 joined + 4 multi (quarters of 20), b2: 7 joined + 4 multi
+        // (quarters of 10), then sticky multi re-plan: 40+40+40+10
+        self::assertSame(26, $data['requests']);
+        self::assertStringContainsString('joined mode failed twice in a row', implode("\n", $data['warnings']));
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testSourceContentBansCollidingSeparatorCandidate(): void
+    {
+        // a literal '#' in caption text (hashtag dialogue) - live forensics
+        // (uk->es #042, 2026-12-04) showed '#' remnants in the payload
+        // corrupting ### joins at EVERY batch size. The candidate must be
+        // excluded before any billing, and the next candidate certified.
+        $cache = tempnam(sys_get_temp_dir(), 'dst-probe-');
+        $cues = [];
+        foreach (range(1, 8) as $i) {
+            $text = $i === 3 ? 'Follow the stream #cannabisnews today.' : "Synthetic caption number {$i}.";
+            $cues[] = ['start' => (float) $i, 'end' => (float) $i + 1, 'lines' => [$text]];
+        }
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        MockServer::setState(['behavior' => 'ok', 'key' => 'mock-key']);
+        $result = $this->translator($cache)->translateFile($input, $output, 'DE', 'EN', ['retry_identical' => false]);
+
+        $data = $result->toArray();
+        self::assertSame('"§"', $data['separator']); // ### banned by content, § certified next
+        $warnings = implode("\n", $data['warnings']);
+        self::assertStringContainsString('excluding separator candidate(s)', $warnings);
+        self::assertSame(1, $data['batches']);
+        self::assertSame(0, $data['requests_fallback']);
+        unlink($output);
+        unlink($input);
+        unlink($cache);
+    }
+
+    public function testScatteredJoinedFailuresSwitchRemainderToMulti(): void
+    {
+        // markers at cues 30, 170, 230: three joined batches fail with
+        // clean batches in between, so the consecutive-failure trigger
+        // never fires - the total-failure trigger (3 in one file) must
+        // switch the remainder to multi mode instead of paying for a
+        // fourth doomed joined attempt.
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'pattern' => '/QZX/', 'key' => 'mock-key']);
+        $cues = [];
+        foreach (range(1, 250) as $i) {
+            $text = in_array($i, [30, 170, 230], true)
+                ? "QZX marker, cue {$i} wants translation"
+                : "cue number {$i} wants translation";
+            $cues[] = ['start' => (float) $i, 'end' => (float) $i + 1, 'lines' => [$text]];
+        }
+        $input = $this->tempOutput();
+        $output = $this->tempOutput();
+        (new SubtitlesBridge())->save($cues, $input);
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        // b1 (1-80) fails -> budget halves to 2000/40; b2-b3 pass; b4
+        // (161-200) fails -> halves to 1000/20; b5 passes; b6 (221-240)
+        // fails -> third total failure -> sticky multi for b7 (241-250)
+        self::assertSame(7, $data['batches']);
+        self::assertSame(250, $data['cues_translated']);
+        // per failed batch: parent + 2 halves + failing quarter join(s),
+        // each recovered chunk bottoms out in one multi request
+        self::assertSame(9, $data['requests_fallback']);
+        self::assertSame(22, $data['requests']);
+        $warnings = implode("\n", $data['warnings']);
+        self::assertStringContainsString('reducing joined batches to 2000 chars/40 cues', $warnings);
+        self::assertStringContainsString('3 joined batches failed in this file', $warnings);
+        self::assertStringNotContainsString('twice in a row', $warnings);
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testFailedBatchRecoversViaJoinedHalvesWhenSmallBatchesSurvive(): void
+    {
+        // mimics the live engine: large joined batches lose separators,
+        // half-sized ones survive. The failed batch must recover through
+        // joined halves (context preserved), NOT fall to multi mode.
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'min_chars' => 1500, 'key' => 'mock-key']);
         $input = $this->writeCueFile(90);
         $output = $this->tempOutput();
 
@@ -147,11 +281,64 @@ final class CaptionTranslatorTest extends TestCase
         ]);
 
         $data = $result->toArray();
-        self::assertSame(3, $data['batches']); // default cue cap of 30
+        self::assertSame(2, $data['batches']); // 80 + 10 under the 80-cue cap
         self::assertSame(90, $data['cues_translated']);
-        self::assertSame(2, $data['requests_fallback']); // chunks 1-2 only
-        self::assertSame(5, $data['requests']); // 2 joined + 3 multi (chunk 3 skips joined)
-        self::assertStringContainsString('joined mode failed twice in a row', implode("\n", $data['warnings']));
+        self::assertSame(1, $data['requests_fallback']); // only the 80-cue parent failed
+        // parent joined (fail) + 2 joined halves (pass) + chunk 2 joined (pass)
+        self::assertSame(4, $data['requests']);
+        $warnings = implode("\n", $data['warnings']);
+        self::assertStringContainsString('reducing joined batches to 2000 chars/40 cues', $warnings);
+        self::assertStringNotContainsString('multi mode', $warnings);
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testAdaptiveBudgetKeepsJoinedModeWhenSmallBatchesSurvive(): void
+    {
+        // the hostile size (80-cue batches ~2500 chars) fails once, the
+        // adaptive budget halves, and every smaller batch then passes
+        // joined - context is preserved for the whole file without multi
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'min_chars' => 1500, 'key' => 'mock-key']);
+        $input = $this->writeCueFile(250);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        // b1 (80) at 4000/80, then remaining 170 cues in chunks of 40
+        self::assertSame(6, $data['batches']);
+        self::assertSame(250, $data['cues_translated']);
+        self::assertSame(1, $data['requests_fallback']);
+        self::assertSame(8, $data['requests']); // b1 joined + 2 halves + 5 later batches
+        $warnings = implode("\n", $data['warnings']);
+        self::assertStringContainsString('reducing joined batches to 2000 chars/40 cues', $warnings);
+        self::assertStringNotContainsString('multi mode', $warnings);
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testDeepRecoveryFallsToMultiWhenEveryJoinSizeFails(): void
+    {
+        // 10 cues -> halves (5+5) -> quarters (3+2, 3+2) at the depth cap:
+        // every joined size fails, so multi must take over below the floor
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'key' => 'mock-key']);
+        $input = $this->writeCueFile(10);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['batches']);
+        self::assertSame(10, $data['cues_translated']);
+        // joined: parent + 2 halves + 4 quarters = 7 failures, then 4 multi
+        self::assertSame(7, $data['requests_fallback']);
+        self::assertSame(11, $data['requests']);
         unlink($output);
         unlink($input);
     }
@@ -282,9 +469,10 @@ final class CaptionTranslatorTest extends TestCase
         $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['separator' => '¶']);
 
         $data = $result->toArray();
-        self::assertSame(1, $data['requests_fallback']);
-        // joined (echo) + multi (echo) + identical-retry round (echo)
-        self::assertSame(3, $data['requests']);
+        // parent joined (echo) + 2 half-joins (echo) + 2 floor multis,
+        // then the identical-retry round (echo again)
+        self::assertSame(3, $data['requests_fallback']);
+        self::assertSame(6, $data['requests']);
         self::assertSame(8, $data['cues_identical']);
         self::assertSame(8, $data['cues_translated']);
         unlink($output);
@@ -456,7 +644,7 @@ final class CaptionTranslatorTest extends TestCase
 
         $data = $result->toArray();
         self::assertSame('joined', $data['mode']);
-        self::assertSame('"|"', $data['separator']);
+        self::assertSame('"###"', $data['separator']);
         self::assertStringContainsString('separator probe selected', implode("\n", $data['warnings']));
         self::assertFileExists($cache);
         unlink($output);

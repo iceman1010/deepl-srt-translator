@@ -71,6 +71,8 @@ final class SubtitlesBridge
     {
         self::assertAvailable();
 
+        $content = self::stripMarkupTags($content);
+
         try {
             if (method_exists(self::SUBTITLES_CLASS, 'loadFromString')) {
                 /** @var \Done\Subtitles\Subtitles $subtitles */
@@ -136,6 +138,25 @@ final class SubtitlesBridge
     private static function sniffFormat(string $content): string
     {
         return preg_match('/^\xEF\xBB\xBF?\s*WEBVTT/i', ltrim($content)) === 1 ? 'vtt' : 'srt';
+    }
+
+    /**
+     * Remove markup tags BEFORE the reader library parses the content.
+     * The library strips unattributed tags (<i>, <b>) but only partially
+     * handles tags with attributes: live traffic (#042 uk->es, 2026-12-04)
+     * showed '<font color=#00FF00>' losing its '<font ' while leaking
+     * 'color=#00FF00>' into the translation payload - the engine then
+     * copied that garbage into 10 translated captions, and '#' remnants
+     * corrupted ### separator joins at every batch size.
+     *
+     * Only '<' followed by a letter opens a tag here: '<3', '<-', 'a < b'
+     * in dialogue text are untouched. Timing lines contain no '<'.
+     */
+    private static function stripMarkupTags(string $content): string
+    {
+        $stripped = preg_replace('/<\/?[A-Za-z][^>]*>/', '', $content);
+
+        return $stripped ?? $content;
     }
 
     /**

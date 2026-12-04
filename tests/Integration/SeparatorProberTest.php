@@ -50,18 +50,18 @@ final class SeparatorProberTest extends TestCase
     {
         $result = $this->prober()->probe(['DE'], false, null, true);
 
-        self::assertSame('|', $result['separator']);
+        self::assertSame('###', $result['separator']);
         self::assertSame(['DE'], $result['targets']);
         self::assertTrue($result['newlines_preserved']);
-        self::assertArrayHasKey('|', $result['details']);
-        self::assertTrue($result['details']['|']['targets']['DE']['ok']);
+        self::assertArrayHasKey('###', $result['details']);
+        self::assertTrue($result['details']['###']['targets']['DE']['ok']);
     }
 
     public function testStopsAtFirstSuccessInRuntimeMode(): void
     {
         $result = $this->prober()->probe(['DE']);
 
-        self::assertSame('|', $result['separator']);
+        self::assertSame('###', $result['separator']);
         self::assertCount(1, $result['details']); // only the winner was probed
     }
 
@@ -76,9 +76,10 @@ final class SeparatorProberTest extends TestCase
         self::assertSame($first['separator'], $second['separator']);
         self::assertSame($first['checked_at'], $second['checked_at']);
 
-        // different targets: no cache hit, probes again (candidate + newline check)
+        // different targets: no cache hit, probes again
+        // (### fragment + volume leg + newline-preservation check)
         $this->prober()->probe(['FR']);
-        self::assertSame($hitsAfterFirst + 2, $this->translateHits());
+        self::assertSame($hitsAfterFirst + 3, $this->translateHits());
     }
 
     public function testForceRerunsDespiteCache(): void
@@ -88,7 +89,22 @@ final class SeparatorProberTest extends TestCase
 
         $this->prober()->probe(['DE'], true);
 
-        self::assertSame($hits + 2, $this->translateHits());
+        self::assertSame($hits + 3, $this->translateHits());
+    }
+
+    public function testCachedSeparatorOutsideRequestedCandidatesTriggersReprobe(): void
+    {
+        $this->prober()->probe(['DE'], false, null, true); // caches '###'
+        $hits = $this->translateHits();
+
+        // a file whose source content bans ### must not be served the
+        // cached ### - the cache entry only counts when its separator is
+        // inside the requested candidate subset
+        $second = $this->prober()->probe(['DE'], false, ['§', '|']);
+
+        self::assertSame('§', $second['separator']);
+        self::assertSame($hits + 3, $this->translateHits()); // § fragment + volume + newline check
+        self::assertSame('§', $this->prober()->cached()['separator']); // cache re-written for the subset
     }
 
     public function testLostSeparatorDisqualifiesCandidateAndMovesOn(): void
@@ -97,7 +113,7 @@ final class SeparatorProberTest extends TestCase
 
         $result = $this->prober()->probe(['DE'], true, null, true);
 
-        self::assertSame('¶', $result['separator']); // '|' failed, '¶' is next
+        self::assertSame('###', $result['separator']); // '|' is damaged later in the order
         $reason = $result['details']['|']['targets']['DE']['reason'];
         self::assertStringContainsString('mismatch', $reason);
     }
@@ -118,7 +134,7 @@ final class SeparatorProberTest extends TestCase
 
         $result = $this->prober()->probe(['DE'], false, null, true);
 
-        self::assertSame('|', $result['separator']); // canaries carry no newlines
+        self::assertSame('###', $result['separator']); // canaries carry no newlines
         self::assertFalse($result['newlines_preserved']);
         // the newline candidate itself must have failed the count check
         self::assertFalse($result['details']['newline (\n)']['targets']['DE']['ok']);
@@ -177,6 +193,6 @@ final class SeparatorProberTest extends TestCase
         $cached = $prober->cached();
 
         self::assertNotNull($cached);
-        self::assertSame('|', $cached['separator']);
+        self::assertSame('###', $cached['separator']);
     }
 }

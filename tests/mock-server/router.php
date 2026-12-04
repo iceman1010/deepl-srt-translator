@@ -147,9 +147,21 @@ if ($method === 'POST' && $path === '/v2/translate') {
             default => '»' . $text . '«',
         };
         if ($behavior === 'drop_separator' && isset($state['separator']) && is_string($state['separator'])) {
-            $pos = strpos($translated, $state['separator']);
-            if ($pos !== false) {
-                $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+            // min_chars: only damage texts at or above this size - simulates
+            // the real engine, whose separator merging is volume-dependent
+            // (large joined batches fail, small ones and halves survive)
+            $bigEnough = !isset($state['min_chars']) || mb_strlen($text) >= (int) $state['min_chars'];
+            // pattern: only damage texts matching this PCRE - simulates
+            // content-deterministic corruption (a marker in the source
+            // mangles the separator wherever that cue is part of the join)
+            if ($bigEnough && isset($state['pattern']) && is_string($state['pattern'])) {
+                $bigEnough = preg_match($state['pattern'], $text) === 1;
+            }
+            if ($bigEnough) {
+                $pos = strpos($translated, $state['separator']);
+                if ($pos !== false) {
+                    $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+                }
             }
         }
         if ($behavior === 'shift_separator' && isset($state['separator']) && is_string($state['separator'])) {

@@ -60,18 +60,17 @@ final class BatchPlannerTest extends TestCase
         self::assertSame($texts, array_merge(...$chunks));
     }
 
-    public function testJoinedModeDefaultCueCapIs30(): void
-    {
-        // live-measured: the engine starts merging adjacent cues above
-        // ~30-40 joined cues, so the default cap keeps batches succeeding
+    public function testJoinedModeDefaultCueCapIs80(): void    {
+        // secondary guard: an 80-cue batch of very short cues stays bounded
+        // even though the 4000-char budget would allow more
         $planner = new BatchPlanner();
-        $texts = array_map(static fn (int $i): string => "line {$i}", range(1, 45));
+        $texts = array_map(static fn (int $i): string => "line {$i}", range(1, 100));
 
         $chunks = $planner->planJoined($texts, '|');
 
         self::assertCount(2, $chunks);
-        self::assertCount(30, $chunks[0]);
-        self::assertCount(15, $chunks[1]);
+        self::assertCount(80, $chunks[0]);
+        self::assertCount(20, $chunks[1]);
         self::assertSame($texts, array_merge(...$chunks));
     }
 
@@ -96,6 +95,48 @@ final class BatchPlannerTest extends TestCase
 
         self::assertSame([], $planner->planMulti([]));
         self::assertSame([], $planner->planJoined([], '|'));
+    }
+
+    public function testJoinedModeDefaultCharBudgetIs4000(): void
+    {
+        $planner = new BatchPlanner();
+        // 100 cues of 50 chars each (plus separators) ~ 5099 chars - the
+        // char budget (4000) must bind before the 80-cue cue cap
+        $texts = array_map(static fn (int $i): string => str_repeat('x', 50) . " $i", range(1, 100));
+        $chunks = $planner->planJoined($texts, '|');
+
+        $total = count($texts);
+        foreach ($chunks as $chunk) {
+            $joined = implode('|', $chunk);
+            self::assertLessThanOrEqual(4000, mb_strlen($joined), 'joined chunk within the char budget');
+            $total -= count($chunk);
+        }
+        self::assertSame(0, $total, 'every text planned exactly once');
+        self::assertGreaterThan(1, count($chunks), 'the char budget must split the batch');
+    }
+
+    public function testJoinedModeCharBudgetCountsMultibyteAsCharsNotBytes(): void
+    {
+        $planner = new BatchPlanner();
+        // Cyrillic text: 2 bytes/char - 200 chars = 400 bytes; the budget
+        // must allow 4000 CHARS, not 4000 bytes (~2000 chars)
+        $texts = array_map(static fn (int $i): string => str_repeat('ж', 200), range(1, 30));
+        $chunks = $planner->planJoined($texts, '|');
+
+        $perChunkCues = array_map(static fn (array $chunk): int => count($chunk), $chunks);
+        foreach ($chunks as $chunk) {
+            self::assertLessThanOrEqual(4000, mb_strlen(implode('|', $chunk)));
+        }
+        self::assertGreaterThan(1, count($chunks));
+        self::assertSame(30, array_sum($perChunkCues));
+    }
+
+    public function testJoinedModeCharBudgetIsConfigurable(): void
+    {
+        $planner = new BatchPlanner(['max_chars_per_joined_chunk' => 100]);
+        $chunks = $planner->planJoined([str_repeat('x', 60), str_repeat('x', 60), str_repeat('x', 60)], '|');
+
+        self::assertSame([[str_repeat('x', 60)], [str_repeat('x', 60)], [str_repeat('x', 60)]], $chunks);
     }
 
     public function testSingleTextYieldsSingleChunk(): void

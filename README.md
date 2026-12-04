@@ -31,21 +31,42 @@ both supported parser versions.
 Two batching strategies, per request:
 
 - **`joined` (default)** — the caption texts of a batch are fused with a
-  separator character into one text value, giving the engine full dialogue
-  context (fragments that span cues), then split back apart on the same
-  separator. The separator is chosen by a **live probe** (`probe` command)
-  that verifies a candidate character survives translation unchanged for
-  your target language(s), and is checked against the file's own text so it
-  can't collide with real content. If a batch cannot be split back into the
-  exact number of non-empty, letter-bearing segments — or comes back as an
-  echo — that batch is automatically retried in `multi` mode. After **two
-  consecutive joined failures** the remaining batches of the file go to
-  `multi` directly (the engine has demonstrated it eats separators for this
-  pair; no point paying for another doomed joined attempt per batch).
+  separator into one text value, giving the engine full dialogue context
+  (fragments that span cues), then split back apart on the same separator.
+  The separator is chosen by a **live probe** (`probe` command) that runs
+  two canaries per candidate and target language: a fragment canary (5
+  mid-sentence pieces) and a **volume canary** (~60 varied dialogue lines,
+  ~3300 chars — batch operating size; separators that pass fragments can
+  still lose cues at volume). The evidence-based candidate order is
+  `###`, `§`, `⁋`, `|`, `¶`, `\n`: the multi-char `###` token survived
+  every live sweep (fragment canaries on 6 targets, hostile real content
+  to 16 KB, fragile uk→es / en→nl pairs), while `¶` merges cues from
+  ~900 chars on hostile content and is catastrophic for ja/ko. Candidates
+  whose character appears anywhere in the source (hashtags, leaked
+  markup) are excluded **before** any billing; if no candidate is left,
+  the file runs in `multi` mode.
+
+  A batch is rejected when it cannot be split back into the exact number
+  of non-empty segments, when a segment lost its letters while its source
+  caption had them (misplaced separator — letterless *source* captions
+  like `♪ ♪` are fine), or when the translation echoes the input. A
+  failed batch is then recovered through **half-sized joined batches**
+  (recursing to quarters, bounded at 2 levels, `multi` below a 4-caption
+  floor), which preserves in-batch context instead of dropping to
+  `multi` immediately. Two defenses stop systematic failure loops:
+  after a failed batch the character budget **halves** for the rest of
+  the file (4000 → 2000 → 1000 → 500 floor), and after **two
+  consecutive** or **three total** joined failures the remaining batches
+  go to `multi` directly — the engine has demonstrated it eats or
+  re-segments separators for this content; no point paying for more
+  doomed joined attempts. (Live uk→es case: three scattered failures at
+  descending budgets, then clean multi to the end.)
 - **`multi`** — each caption is one entry of the `text[]` array (officially
   supported batching, max 50 entries/request). Each entry is translated
   independently, so the surrounding captions are supplied as `context`
-  (unbilled) to compensate.
+  (unbilled) to compensate. ja/ko engines defeat every separator at
+  volume (eaten or full-width-converted, newline counts inflated), so
+  the probe returns nothing there and these targets run multi natively.
 
 Caption texts that come back identical to the source are retried once
 individually (the classic partial-passthrough symptom) and reported.
@@ -107,7 +128,8 @@ Common options (see `deepl-srt-translate help` for all):
 | `--retry-identical=0` | disable the identical-caption retry round |
 | `--retry-script-anomaly=0` | disable the script-anomaly retry gate |
 | `--context-chars=1200` | caption context sent per request, unbilled |
-| `--max-cues-per-chunk=30` | blast-radius bound for one joined batch; also the empirical sweet spot — the engine demonstrably starts merging adjacent cues into one caption above ~30–40 joined cues, which would force the whole batch to fall back |
+| `--max-cues-per-chunk=80` | secondary guard for one joined batch (short-cue files stay bounded even when the char budget would allow more) |
+| `--max-chars-per-chunk=4000` | character budget per joined batch — the binding limit on normal dialogue. Live-measured with the certified `###`: clean to 16 KB on the most hostile content found; 4000 keeps a 4× margin. On a failed batch the budget halves for the rest of the file (floor 500) |
 | `--output-format=srt` | force the output format (default: output extension) |
 
 Exit codes: `0` success · `1` translation/API failure · `2` usage/config
@@ -144,6 +166,26 @@ Disable with `--no-usage-log`, relocate with `--usage-log=<path>` (or
 - `context` is not billed.
 
 ## Compatibility: `^0.3.10 || ^1.0`
+
+### Known limitations (upstream library behavior, verified by tests)
+
+- **Overlapping cue timestamps**: the `mantas-done/subtitles` loader clamps
+  an overlapping cue's end time to the next cue's start on load (cue
+  `9.0→10.0` followed by `9.5→…` comes out as `9.0→9.5`). Start times, cue
+  order and count are exact; output is round-trip stable. Overlapping SRT
+  is malformed input; DeepL never sees timings anyway.
+- **HTML-ish markup**: stripped on load, before the reader library parses
+  the content — tags *with* attributes too (`<font color=#00FF00>`). The
+  library alone only partially strips those (it consumed `<font ` but
+  leaked `color=#00FF00>` into payloads, where the engine copied the
+  garbage into translated captions and the `#` remnants corrupted `###`
+  separator joins at every batch size — live uk→es case, 2026-12-04).
+  The tagged *text* survives translation, the markup does not.
+  Positioning tags (`{\an8}`), SDH conventions (`[MUSIC]`,
+  `[DOOR CREAKS]`) and ♪ markers survive as plain text (live-verified).
+  Bare `<` not followed by a letter (`<3`, `a < b`) is untouched.
+- **Same-language jobs** (en→en) echo by design; a warning is recorded.
+
 
 The parser bridge detects the installed `mantas-done/subtitles` line at
 runtime and normalizes both to the same internal format:

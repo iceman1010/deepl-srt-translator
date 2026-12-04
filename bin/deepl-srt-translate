@@ -53,7 +53,7 @@ use DeeplSrtTranslator\UsageJournal;
 
 const VALUE_OPTIONS = [
     'env-file', 'target-lang', 'source-lang', 'mode', 'separator', 'formality', 'glossary-id',
-    'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
+    'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-chars-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
     'output-format', 'timeout', 'max-retries', 'host', 'api-key', 'probe-targets', 'split-sentences',
     'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical', 'retry-script-anomaly', 'usage-log',
 ];
@@ -170,9 +170,13 @@ Translate options:
   --tag-handling=html|xml enable tag handling (only useful with formats the
                           subtitle parser does not already strip)
   --output-format=srt     force the output format (default: output extension)
-  --max-cues-per-chunk=30   cue cap per joined batch (blast-radius bound; the
-                            engine demonstrably starts merging adjacent cues
-                            into one caption above ~30-40 joined cues)
+  --max-cues-per-chunk=80   cue cap per joined batch (secondary guard for
+                            short-cue files)
+  --max-chars-per-chunk=4000
+                            character budget per joined batch - the binding
+                            limit on normal dialogue. Live-measured with the
+                            probed ### separator: clean to 16KB on the most
+                            hostile content found; 4000 keeps a 4x margin
   --max-texts-per-request=50
   --max-payload-bytes=98304
   --timeout=30            per-request HTTP timeout in seconds
@@ -385,7 +389,8 @@ switch ($command) {
             'context_chars' => (int) (cfg($options, 'context-chars', null, '1200') ?? 1200),
             'retry_identical' => !array_key_exists('retry-identical', $options) || (string) $options['retry-identical'] !== '0',
             'retry_script_anomaly' => !array_key_exists('retry-script-anomaly', $options) || (string) $options['retry-script-anomaly'] !== '0',
-            'max_cues_per_joined_chunk' => (int) (cfg($options, 'max-cues-per-chunk') ?? 30),
+            'max_cues_per_joined_chunk' => (int) (cfg($options, 'max-cues-per-chunk') ?? 80),
+            'max_chars_per_joined_chunk' => (int) (cfg($options, 'max-chars-per-chunk') ?? 4000),
             'max_texts_per_request' => (int) (cfg($options, 'max-texts-per-request') ?? 50),
             'max_payload_bytes' => (int) (cfg($options, 'max-payload-bytes') ?? 98304),
             'output_format' => isset($options['output-format']) ? (string) $options['output-format'] : null,

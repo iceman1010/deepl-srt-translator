@@ -117,4 +117,23 @@ final class SubtitlesBridgeTest extends TestCase
         self::assertCount(1, $cues);
         self::assertSame(['just a plain line of text'], $cues[0]['lines']);
     }
+
+    public function testAttributedMarkupTagsAreStrippedBeforeParsing(): void
+    {
+        // live regression (uk->es #042, 2026-12-04): the reader library
+        // only partially strips attributed tags - '<font ' was consumed
+        // but 'color=#00FF00>' leaked into payloads, the engine copied the
+        // garbage into translated captions, and the '#' remnants corrupted
+        // ### separator joins at every batch size. Stripping happens
+        // BEFORE the library parses.
+        $content = "1\n00:00:01,000 --> 00:00:02,000\n<font color=#00FF00><b>Unclosed attributed tag here\n\n"
+            . "2\n00:00:02,000 --> 00:00:03,000\n<font color=#80FF80>Closed tag</font>\n\n"
+            . "3\n00:00:03,000 --> 00:00:04,000\nplain text, keeps 'a < b' intact\n";
+        $cues = $this->bridge->loadFromString($content, 'srt');
+
+        self::assertCount(3, $cues);
+        self::assertSame(['Unclosed attributed tag here'], $cues[0]['lines']);
+        self::assertSame(['Closed tag'], $cues[1]['lines']);
+        self::assertSame(["plain text, keeps 'a < b' intact"], $cues[2]['lines']);
+    }
 }

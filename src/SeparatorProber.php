@@ -31,7 +31,7 @@ final class SeparatorProber
      * Cache-format stamp. Bump whenever probe acceptance rules change, so
      * results cached under the old rules are discarded (see readCache()).
      */
-    private const CACHE_VERSION = 2;
+    private const CACHE_VERSION = 4; // 4: volume leg added to probe, evidence-based candidate order (2026-12-04)
 
     /**
      * Cached probe results expire: DeepL's separator handling has been
@@ -46,7 +46,40 @@ final class SeparatorProber
      * forces cues to be flattened first. "\n" therefore comes last, as a
      * final fallback, and is only ever trusted after a successful probe.
      */
-    public const CANDIDATES = ['|', '¶', '§', '#', '␟', '⁋', "\n"];
+    /**
+     * Probe candidates in preference order. The first candidate that
+     * survives BOTH live canaries for all probe targets wins:
+     *
+     *   1. fragment canary  - 5 sentence fragments (small size, mid-sentence
+     *      cue boundaries, the classic SDH pattern)
+     *   2. volume canary    - ~60 lines of varied dialogue at ~3300 chars,
+     *      the operating size of joined batches
+     *
+     * Both legs are required: separators fail in opposite directions at
+     * the two scales (2026-12-04 live sweeps).
+     *
+     * Evidence per candidate:
+     *
+     *   ###   multi-char token, hardest to swallow: fragment canary clean on
+     *         6 targets, real hostile content clean 884-15994 chars (en->es
+     *         #127 whole-file), uk->es and en->nl fragile pairs clean. BUT
+     *         eaten by ja/ko engines at >= ~900 chars (full-width conversion)
+     *   §     clean to 5829 chars on hostile content, merged at 7784 - use
+     *         as fallback; probe's volume leg catches it per target
+     *   ⁋     like §
+     *   |     eaten by the ES fragment canary (cues merge across pipes)
+     *   ¶     paragraph mark: passes fragments, but merges adjacent cues on
+     *         real dialogue from ~900 chars (en->es, 100% of batches in
+     *         hostile regions) and is catastrophic on ja/ko (-6..-30 per
+     *         batch) - each failure re-bills the batch via recovery, so ¶
+     *         is the most expensive choice despite identical billing
+     *   \n    structurally preserved, but engines ADD newlines to CJK
+     *         output at volume (+1..+3); also flattens cue-internal
+     *         newlines in joined mode - last resort
+     *
+     * ␟ was removed: eaten by the fragment canary on every tested target.
+     */
+    public const CANDIDATES = ['###', '§', '⁋', '|', '¶', "\n"];
 
     /**
      * Fallback order when no probe was run. Identical to CANDIDATES: every
@@ -65,6 +98,78 @@ final class SeparatorProber
         'Where did you put the keys?',
         'Do not tell me you lost them again!',
         'Because that would be the third time this week.',
+    ];
+
+    /**
+     * Volume canary: varied dialogue at joined-batch operating size. The
+     * fragment canary above cannot see volume-driven separator loss - the
+     * ¶ failures on real content start around ~900 chars while the tiny
+     * canary passes - so a candidate must ALSO survive this batch-sized
+     * leg. Lines are deliberately varied (length, mood, structure):
+     * repetitive blocks do not reproduce the engine's merging behaviour.
+     */
+    private const VOLUME_CANARIES = [
+        'You are not going to believe what happened at the office today.',
+        'I told them twice, and they still sent the wrong invoice.',
+        'Can you pass me the file from the top shelf?',
+        'The train leaves at six, so we have plenty of time.',
+        'Do not touch that button until I say so.',
+        'My neighbor adopted a dog that barks at absolutely everything.',
+        'We should have left an hour ago, and the taxi is not here yet.',
+        'She writes better reports than anyone in the department.',
+        'Where did you put the spare keys to the garden shed?',
+        'The coffee machine on the third floor is broken again.',
+        'I have never seen the sea so calm in the middle of winter.',
+        'He promised to call the moment the results arrived.',
+        'Turn left at the church and follow the road until the river.',
+        'This is the best meal I have had in a very long time.',
+        'They cancelled the meeting without telling anyone.',
+        'How much does it cost to repair a cracked windscreen?',
+        'The children planted tomatoes in the small garden behind school.',
+        'Nobody expected the storm to arrive that early in the season.',
+        'Please switch your phone to silent before the performance starts.',
+        'I read the whole novel on the flight to Lisbon.',
+        'The bakery on the corner sells out before nine most mornings.',
+        'Do you remember the name of the hotel near the old bridge?',
+        'His explanation was confusing, but nobody dared to ask twice.',
+        'The committee will announce its decision next Tuesday.',
+        'Watch your step, the pavement is covered with ice.',
+        'She has been teaching chemistry for almost thirty years.',
+        'We moved the furniture around and the room feels much bigger.',
+        'The courier left the parcel with the woman downstairs.',
+        'It takes roughly forty minutes to walk from here to the harbour.',
+        'Stop the car, I think I dropped my wallet at the petrol station.',
+        'The museum closes early on Mondays during the winter months.',
+        'He fixed the leaking tap without a single tool.',
+        'Are you sure this is the right platform for the midnight train?',
+        'The agency sent three candidates and hired none of them.',
+        'The recipe uses twice as much butter as mine does.',
+        'They rebuilt the pier after the storm destroyed it.',
+        'I would rather stay home and cook than queue for a table.',
+        'The lights in the stairwell have been flickering all week.',
+        'Give me five minutes to change, and we can leave.',
+        'The library extended its opening hours for the exam period.',
+        'Nobody answered, so I left a message on the answering machine.',
+        'The ferry to the islands runs twice a day in summer.',
+        'She apologised, but she did not explain why she was late.',
+        'Our team lost the final match in the last minute.',
+        'Do not forget to water the plants while we are away.',
+        'The architect presented three plans, and the council chose the cheapest.',
+        'He turned the radio on and listened to the news in silence.',
+        'The market is quieter on Fridays than on Saturdays.',
+        'Everything tastes better when somebody else does the cooking.',
+        'The lift broke down between the second and third floor.',
+        'We printed two hundred posters and distributed them this morning.',
+        'Her voice sounded different on the phone than in person.',
+        'The dog waited by the door until the whole family came home.',
+        'Take the shortcut through the park, it saves ten minutes.',
+        'The power cut lasted three hours and spoiled everything in the fridge.',
+        'They filmed the entire scene in a single afternoon.',
+        'I checked the timetable twice, but the bus still never came.',
+        'The new manager wants the reports before eight in the morning.',
+        'Softly, she closed the door behind the last visitor.',
+        'How long does the exam take, and can we leave early if we finish?',
+        'The fishermen returned before dawn with a full cargo.',
     ];
 
     private const DEFAULT_TARGETS = ['DE', 'FR', 'NL', 'SL'];
@@ -99,16 +204,21 @@ final class SeparatorProber
      * @param list<string> $targets DeepL target language codes
      * @param bool $probeAll test every candidate even after a success
      *                       (diagnostics mode used by the CLI `probe` command)
+     * @param list<string>|null $candidates candidate subset to probe
+     *                      (per-file content collision filtering); a cached
+     *                      separator outside this subset does not count as a
+     *                      hit - the cache is re-probed for the subset
      * @return array{separator: ?string, checked_at: string, targets: list<string>, details: array, newlines_preserved: bool}
      */
     public function probe(array $targets = [], bool $force = false, ?array $candidates = null, bool $probeAll = false): array
     {
         $targets = $targets !== [] ? array_values($targets) : self::DEFAULT_TARGETS;
-        $candidates = $candidates ?? self::CANDIDATES;
+        $candidates = $candidates !== null && $candidates !== [] ? array_values($candidates) : self::CANDIDATES;
 
         if (!$force) {
             $cached = $this->readCache();
-            if ($cached !== null && ($cached['targets'] ?? null) === $targets && isset($cached['separator'])) {
+            if ($cached !== null && ($cached['targets'] ?? null) === $targets && isset($cached['separator'])
+                && in_array($cached['separator'], $candidates, true)) {
                 return $cached;
             }
         }
@@ -160,7 +270,34 @@ final class SeparatorProber
      */
     private function probeCandidate(string $separator, string $target): array
     {
-        $joined = implode($separator, self::CANARIES);
+        $fragment = $this->probeSeparatorSurvival($separator, $target, self::CANARIES);
+        if (!$fragment['ok']) {
+            return $fragment;
+        }
+
+        // fragment survived - now certify the candidate at joined-batch
+        // operating size (a separator can behave perfectly on fragments
+        // and still lose cues at volume, per the 2026-12-04 sweeps)
+        $volume = $this->probeSeparatorSurvival($separator, $target, self::VOLUME_CANARIES);
+        if (!$volume['ok']) {
+            return [
+                'ok' => false,
+                'reason' => 'fragment canary passed but volume canary failed: ' . $volume['reason'],
+                'input' => $volume['input'],
+                'output' => $volume['output'],
+            ];
+        }
+
+        return ['ok' => true, 'reason' => 'fragment and volume canaries passed', 'input' => $fragment['input'], 'output' => $fragment['output']];
+    }
+
+    /**
+     * @param list<string> $lines
+     * @return array{ok: bool, reason: string, input: string, output: string}
+     */
+    private function probeSeparatorSurvival(string $separator, string $target, array $lines): array
+    {
+        $joined = implode($separator, $lines);
         $input = $joined;
 
         try {
@@ -182,10 +319,15 @@ final class SeparatorProber
         }
 
         $parts = explode($separator, $output);
-        if (count($parts) !== count(self::CANARIES)) {
+        if (count($parts) !== count($lines)) {
             return [
                 'ok' => false,
-                'reason' => sprintf('separator count mismatch: expected %d segments, got %d', count(self::CANARIES), count($parts)),
+                'reason' => sprintf(
+                    'separator count mismatch: expected %d segments, got %d (%s chars joined)',
+                    count($lines),
+                    count($parts),
+                    mb_strlen($input),
+                ),
                 'input' => $input,
                 'output' => $output,
             ];
@@ -205,7 +347,7 @@ final class SeparatorProber
             }
         }
 
-        return ['ok' => true, 'reason' => 'separator survived, all segments non-empty and lettered', 'input' => $input, 'output' => $output];
+        return ['ok' => true, 'reason' => sprintf('separator survived (%d segments, %s chars)', count($lines), mb_strlen($input)), 'input' => $input, 'output' => $output];
     }
 
     /**
