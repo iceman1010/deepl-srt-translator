@@ -174,6 +174,86 @@ final class CaptionTranslatorTest extends TestCase
         unlink($output);
     }
 
+    public function testScriptAnomalyIsRetriedContextFree(): void
+    {
+        // the en->nl #27 scenario: a caption translated mid-batch comes back
+        // with Cyrillic contamination; the isolated (context-free) retry is
+        // the verified clean path, and the gate must use it
+        MockServer::setState([
+            'behavior' => 'script_anomaly',
+            'separator' => '¶',
+            'anomaly_marker' => 'cue number 2 wants translation',
+            'key' => 'mock-key',
+        ]);
+        $input = $this->writeCueFile(3);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(2, $data['requests']); // joined batch + context-free retry
+        self::assertSame(1, $data['script_anomalies_retried']);
+        self::assertSame(0, $data['script_anomalies_remaining']);
+        self::assertStringContainsString('contain scripts unexpected for DE - retrying them context-free', implode("\n", $data['warnings']));
+
+        // the delivered caption is the clean retry - no Cyrillic left
+        $outCues = (new SubtitlesBridge())->load($output);
+        self::assertDoesNotMatchRegularExpression('/\p{Cyrillic}/u', implode("\n", $outCues[1]['lines']));
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testScriptAnomalySurvivingRetryWarnsAndKeepsTranslation(): void
+    {
+        MockServer::setState([
+            'behavior' => 'script_anomaly',
+            'separator' => '¶',
+            'anomaly_marker' => 'cue number 2 wants translation',
+            'anomaly_always' => 1,
+            'key' => 'mock-key',
+        ]);
+        $input = $this->writeCueFile(3);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['script_anomalies_remaining']);
+        self::assertStringContainsString('cue #2: output still contains Cyrillic characters unexpected for DE', implode("\n", $data['warnings']));
+        // honest delivery: the anomaly stays in the output but is reported
+        $outCues = (new SubtitlesBridge())->load($output);
+        self::assertMatchesRegularExpression('/\p{Cyrillic}/u', implode("\n", $outCues[1]['lines']));
+        unlink($output);
+        unlink($input);
+    }
+
+    public function testScriptAnomalyGateCanBeDisabled(): void
+    {
+        MockServer::setState([
+            'behavior' => 'script_anomaly',
+            'separator' => '¶',
+            'anomaly_marker' => 'cue number 2 wants translation',
+            'key' => 'mock-key',
+        ]);
+        $input = $this->writeCueFile(3);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_script_anomaly' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['requests']); // only the joined batch
+        self::assertArrayNotHasKey('script_anomalies_retried', $data);
+        unlink($output);
+        unlink($input);
+    }
+
     private function writeCueFile(int $count): string
     {
         $lines = [];

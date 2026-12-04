@@ -55,7 +55,7 @@ const VALUE_OPTIONS = [
     'env-file', 'target-lang', 'source-lang', 'mode', 'separator', 'formality', 'glossary-id',
     'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
     'output-format', 'timeout', 'max-retries', 'host', 'api-key', 'probe-targets', 'split-sentences',
-    'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical', 'usage-log',
+    'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical', 'retry-script-anomaly', 'usage-log',
 ];
 
 const EXIT_OK = 0;
@@ -160,6 +160,11 @@ Translate options:
   --probe-targets=DE,FR   target languages used by the probe (default: DE,FR,NL,SL)
   --context-chars=1200    captions of context sent per request (0 = off; not billed)
   --retry-identical=0|1   retry captions that come back identical to the source (default: 1)
+  --retry-script-anomaly=0|1
+                          retry captions containing scripts unexpected for the
+                          target language (context-free) - catches DeepL's
+                          cross-script chimeras like en->nl "toxкологически"
+                          (default: 1)
   --formality=more|less   DeepL formality option
   --glossary-id=<id>      apply a DeepL glossary
   --tag-handling=html|xml enable tag handling (only useful with formats the
@@ -379,6 +384,7 @@ switch ($command) {
             'probe_targets' => $probeTargets ?? [],
             'context_chars' => (int) (cfg($options, 'context-chars', null, '1200') ?? 1200),
             'retry_identical' => !array_key_exists('retry-identical', $options) || (string) $options['retry-identical'] !== '0',
+            'retry_script_anomaly' => !array_key_exists('retry-script-anomaly', $options) || (string) $options['retry-script-anomaly'] !== '0',
             'max_cues_per_joined_chunk' => (int) (cfg($options, 'max-cues-per-chunk') ?? 30),
             'max_texts_per_request' => (int) (cfg($options, 'max-texts-per-request') ?? 50),
             'max_payload_bytes' => (int) (cfg($options, 'max-payload-bytes') ?? 98304),

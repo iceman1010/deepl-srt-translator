@@ -19,6 +19,14 @@ declare(strict_types=1);
  *                     boundary: count stays correct, first segment letterless)
  *   collapse_newlines like "ok", but replaces \n with spaces
  *   wrong_count       like "ok", but returns one translation fewer than requested
+ *   script_anomaly    like "ok", but contaminates texts containing
+ *                     state.anomaly_marker with Cyrillic ("toxкологически"
+ *                     chimera simulation) - ONLY when the text arrived with
+ *                     neighbors (joined batch or context param set), which
+ *                     mirrors the live en->nl #27 trigger; the isolated
+ *                     caption translates cleanly. state.anomaly_always=1
+ *                     contaminates regardless (for testing the surviving-
+ *                     anomaly path).
  *   status_once       respond with state.status (+ Retry-After) for state.times
  *                     requests, then behave like "ok"
  *   status_always     always respond with state.status
@@ -154,6 +162,15 @@ if ($method === 'POST' && $path === '/v2/translate') {
         }
         if ($behavior === 'collapse_newlines') {
             $translated = str_replace("\n", ' ', $translated);
+        }
+        if ($behavior === 'script_anomaly' && is_string($state['anomaly_marker'] ?? null)) {
+            $marker = (string) $state['anomaly_marker'];
+            $hasNeighbors = isset($body['context'])
+                || (isset($state['separator']) && is_string($state['separator']) && str_contains($text, $state['separator']));
+            if ($marker !== '' && str_contains($text, $marker) && ($hasNeighbors || !empty($state['anomaly_always']))) {
+                // Cyrillic contamination inside the wrapped translation
+                $translated = str_replace($marker, $marker . '-конт', $translated);
+            }
         }
         $translations[] = [
             'detected_source_language' => $detected,

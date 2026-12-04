@@ -50,6 +50,14 @@ Two batching strategies, per request:
 Caption texts that come back identical to the source are retried once
 individually (the classic partial-passthrough symptom) and reported.
 
+A **script-anomaly gate** additionally guards the output: captions whose
+letters use a script that is neither legitimate for the target language nor
+inherited from the source caption (e.g. Cyrillic surfacing in Dutch) are
+retried once **context-free** — the verified fix for DeepL's cross-script
+chimeras (live en→nl case: "tox screen" translated mid-batch as
+"toxкологически"). Anomalies that survive the retry are reported as
+warnings, never shipped silently. Disable with `--retry-script-anomaly=0`.
+
 ## Install
 
 ```bash
@@ -97,6 +105,7 @@ Common options (see `deepl-srt-translate help` for all):
 | `--json` / `--quiet` | machine-readable summary / no summary |
 | `--env-file=path` | explicit `.env` location (default: `./.env`) |
 | `--retry-identical=0` | disable the identical-caption retry round |
+| `--retry-script-anomaly=0` | disable the script-anomaly retry gate |
 | `--context-chars=1200` | caption context sent per request, unbilled |
 | `--max-cues-per-chunk=30` | blast-radius bound for one joined batch; also the empirical sweet spot — the engine demonstrably starts merging adjacent cues into one caption above ~30–40 joined cues, which would force the whole batch to fall back |
 | `--output-format=srt` | force the output format (default: output extension) |

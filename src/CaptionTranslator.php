@@ -41,6 +41,7 @@ final class CaptionTranslator
      *     max_cues_per_joined_chunk?: int,
      *     context_chars?: int,
      *     retry_identical?: bool,
+     *     retry_script_anomaly?: bool,
      *     formality?: string,
      *     glossary_id?: string,
      *     tag_handling?: string,
@@ -155,6 +156,14 @@ final class CaptionTranslator
             : true;
         if ($translations !== [] && $retryIdentical && !$sameLanguage && !$data['dry_run']) {
             $this->retryIdentical($work, $translations, $targetLang, $sourceLang, $options, $data);
+        }
+
+        // ---- script-anomaly gate: context-free retry of contaminated captions --
+        $retryAnomaly = array_key_exists('retry_script_anomaly', $options)
+            ? filter_var($options['retry_script_anomaly'], FILTER_VALIDATE_BOOLEAN)
+            : true;
+        if ($translations !== [] && $retryAnomaly && !$sameLanguage && !$data['dry_run']) {
+            $this->retryScriptAnomalies($work, $translations, $targetLang, $sourceLang, $options, $data);
         }
 
         // ---- rebuild output file ------------------------------------------------
@@ -396,6 +405,84 @@ final class CaptionTranslator
         if ($identical !== []) {
             $data['warnings'][] = sprintf('%d caption(s) still identical after retry (possible passthrough - inspect the output)', count($identical));
         }
+    }
+
+    /**
+     * Script-anomaly gate: captions whose output contains scripts that are
+     * neither legitimate for the target language nor inherited from the
+     * source caption are retried once context-free. This is the verified
+     * mitigation for the live en->nl #27 chimera ("toxкологически"): a
+     * fragment translated mid-batch with topical framing hybridized scripts;
+     * the isolated caption translated cleanly.
+     *
+     * Captions whose anomaly survives the retry keep their translation and
+     * get a warning - the validator rejects such files, so shipping one
+     * silently is never an option.
+     *
+     * @param array<int, string> $work
+     * @param array<int, string> $translations modified by reference
+     */
+    private function retryScriptAnomalies(
+        array $work,
+        array &$translations,
+        string $targetLang,
+        ?string $sourceLang,
+        array $options,
+        array &$data,
+    ): void {
+        $allowed = ScriptAnomaly::allowedFor(LangCodes::baseCode($targetLang));
+        $anomalous = [];
+        foreach ($work as $index => $text) {
+            $hit = ScriptAnomaly::findAnomalous((string) ($translations[$index] ?? ''), $allowed, $text);
+            if ($hit !== null) {
+                $anomalous[$index] = ['text' => $text, 'hit' => $hit];
+            }
+        }
+        if ($anomalous === []) {
+            return;
+        }
+
+        $data['warnings'][] = sprintf(
+            '%d caption(s) contain scripts unexpected for %s - retrying them context-free',
+            count($anomalous),
+            $targetLang,
+        );
+
+        $indices = array_keys($anomalous);
+        $texts = array_map(static fn (array $a): string => $a['text'], $anomalous);
+        $planner = new BatchPlanner($options);
+        $chunks = $planner->planMulti(array_values($texts));
+        $offset = 0;
+        foreach ($chunks as $chunk) {
+            $chunkIndices = array_slice($indices, $offset, count($chunk));
+            $retry = [];
+            // no context on purpose: context + fragmentation is the trigger
+            $this->translateMulti($chunkIndices, $chunk, $targetLang, $sourceLang, $options, $data, $retry);
+            foreach ($chunkIndices as $k => $index) {
+                $clean = isset($retry[$index])
+                    && ScriptAnomaly::findAnomalous((string) $retry[$index], $allowed, (string) $texts[$index]) === null;
+                if ($clean) {
+                    $translations[$index] = $retry[$index];
+                }
+            }
+            $offset += count($chunk);
+        }
+
+        $remaining = 0;
+        foreach ($anomalous as $index => $a) {
+            if (ScriptAnomaly::findAnomalous((string) ($translations[$index] ?? ''), $allowed, (string) $a['text']) !== null) {
+                $remaining++;
+                $data['warnings'][] = sprintf(
+                    'cue #%d: output still contains %s characters unexpected for %s (example: %s)',
+                    $index + 1,
+                    $a['hit']['script'],
+                    $targetLang,
+                    $a['hit']['examples'],
+                );
+            }
+        }
+        $data['script_anomalies_retried'] = count($anomalous);
+        $data['script_anomalies_remaining'] = $remaining;
     }
 
     /**
