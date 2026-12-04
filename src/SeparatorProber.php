@@ -191,7 +191,9 @@ final class SeparatorProber
     public function cached(): ?array
     {
         $data = $this->readCache();
-        if ($data === null || ($data['separator'] ?? false) === false) {
+        // array_key_exists, not isset: no-survivor results (null
+        // separator) are cached too
+        if ($data === null || !array_key_exists('separator', $data)) {
             return null;
         }
 
@@ -217,8 +219,10 @@ final class SeparatorProber
 
         if (!$force) {
             $cached = $this->readCache();
-            if ($cached !== null && ($cached['targets'] ?? null) === $targets && isset($cached['separator'])
-                && in_array($cached['separator'], $candidates, true)) {
+            // array_key_exists, not isset: no-survivor results (null
+            // separator) are cached too, and isset(null) is false
+            if ($cached !== null && ($cached['targets'] ?? null) === $targets && array_key_exists('separator', $cached)
+                && in_array($cached['separator'] ?? '', $candidates, true)) {
                 return $cached;
             }
         }
@@ -258,11 +262,35 @@ final class SeparatorProber
             'newlines_preserved' => $newlinesPreserved,
         ];
 
-        if ($separator !== null) {
+        // Cache no-survivor results too, but never API-error runs (a
+        // transient outage must not pin a target to multi for the TTL).
+        // ja/ko defeat every separator at volume, so without this every
+        // ja/ko file re-paid the whole probe (~7-12 requests).
+        $probeHitApiError = $this->detailsHitApiError($details);
+        if ($separator !== null || ($details !== [] && !$probeHitApiError)) {
             $this->writeCache($result);
         }
 
         return $result;
+    }
+
+    /**
+     * True when at least one candidate failed with an API error (as
+     * opposed to a genuine separator-survival failure).
+     *
+     * @param array<string, mixed> $details
+     */
+    private function detailsHitApiError(array $details): bool
+    {
+        foreach ($details as $candidate) {
+            foreach ((array) ($candidate['targets'] ?? []) as $result) {
+                if (str_contains((string) ($result['reason'] ?? ''), 'API error')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

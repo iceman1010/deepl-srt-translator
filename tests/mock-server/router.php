@@ -146,7 +146,8 @@ if ($method === 'POST' && $path === '/v2/translate') {
             'echo' => (string) $text,
             default => '»' . $text . '«',
         };
-        if ($behavior === 'drop_separator' && isset($state['separator']) && is_string($state['separator'])) {
+        $dropAny = !empty($state['drop_any']);
+        if (($behavior === 'drop_separator' || $dropAny) && ($dropAny || isset($state['separator']))) {
             // min_chars: only damage texts at or above this size - simulates
             // the real engine, whose separator merging is volume-dependent
             // (large joined batches fail, small ones and halves survive)
@@ -157,10 +158,26 @@ if ($method === 'POST' && $path === '/v2/translate') {
             if ($bigEnough && isset($state['pattern']) && is_string($state['pattern'])) {
                 $bigEnough = preg_match($state['pattern'], $text) === 1;
             }
+            // skip_multiline: leaves texts containing newlines undamaged -
+            // forces the probe to fail every non-newline candidate while
+            // "\n" (the only candidate whose join carries newlines) survives
+            if ($bigEnough && !empty($state['skip_multiline']) && str_contains($text, "\n")) {
+                $bigEnough = false;
+            }
             if ($bigEnough) {
-                $pos = strpos($translated, $state['separator']);
-                if ($pos !== false) {
-                    $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+                // drop_any: damage whichever candidate separator the text
+                // carries - the probe sends one candidate per request, so
+                // this fails them all except texts without any (newline
+                // joins whose newlines are protected by skip_multiline)
+                $needles = !empty($state['drop_any'])
+                    ? ['###', '§', '⁋', '|', '¶']
+                    : [$state['separator']];
+                foreach ($needles as $needle) {
+                    $pos = strpos($translated, $needle);
+                    if ($pos !== false) {
+                        $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($needle));
+                        break;
+                    }
                 }
             }
         }

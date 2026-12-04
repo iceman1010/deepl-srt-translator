@@ -125,7 +125,24 @@ final class SeparatorProberTest extends TestCase
         $result = $this->prober()->probe(['DE'], true, null, true);
 
         self::assertNull($result['separator']);
-        self::assertNull($this->prober()->cached()); // failures are not cached
+        // no-survivor results are cached (null separator): without this,
+        // every ja/ko file re-paid the whole probe (~7-12 requests) since
+        // those engines defeat every candidate at volume
+        $cached = $this->prober()->cached();
+        self::assertNotNull($cached);
+        self::assertNull($cached['separator']);
+    }
+
+    public function testApiErrorProbeIsNotCached(): void
+    {
+        // a transient outage must not pin a target to multi mode for the
+        // cache TTL - only genuine separator-survival failures cache
+        MockServer::setState(['behavior' => 'status_always', 'status' => 500, 'key' => 'mock-key']);
+
+        $result = $this->prober()->probe(['DE'], true, null, true);
+
+        self::assertNull($result['separator']);
+        self::assertNull($this->prober()->cached());
     }
 
     public function testNewlineCollapseIsReportedButDoesNotBlockPipes(): void
@@ -160,7 +177,11 @@ final class SeparatorProberTest extends TestCase
         self::assertNull($result['separator']);
         self::assertFalse($result['details']['#']['targets']['DE']['ok']);
         self::assertStringContainsString('letterless', $result['details']['#']['targets']['DE']['reason']);
-        self::assertNull($this->prober()->cached()); // failures are not cached
+        // survival failures cache as no-survivor (deterministic, like the
+        // live JA misplacement) - only API errors leave the cache empty
+        $cached = $this->prober()->cached();
+        self::assertNotNull($cached);
+        self::assertNull($cached['separator']);
     }
 
     public function testStaleCacheIsReProbed(): void

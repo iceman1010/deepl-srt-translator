@@ -224,6 +224,30 @@ final class CaptionTranslatorTest extends TestCase
         unlink($cache);
     }
 
+    public function testProbedNewlineSurvivorFallsToMultiMode(): void
+    {
+        // newline is the probe's last-resort candidate: its join flattens
+        // cue-internal line structure and engines inflate CJK newline
+        // counts at volume. When newline is the ONLY survivor the file
+        // goes straight to multi instead of paying for doomed joined
+        // batches (live it->ja: newline "won", 3 joined batches failed,
+        // then sticky multi anyway).
+        $cache = tempnam(sys_get_temp_dir(), 'dst-probe-');
+        MockServer::setState(['behavior' => 'drop_separator', 'drop_any' => true, 'skip_multiline' => true, 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $result = $this->translator($cache)->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', ['retry_identical' => false]);
+
+        $data = $result->toArray();
+        self::assertSame('multi', $data['mode']);
+        self::assertNull($data['separator']);
+        self::assertSame(0, $data['requests_fallback']); // never attempted joined
+        self::assertSame(8, $data['cues_translated']);
+        self::assertStringContainsString('only survivor is newline', implode("\n", $data['warnings']));
+        unlink($output);
+        unlink($cache);
+    }
+
     public function testScatteredJoinedFailuresSwitchRemainderToMulti(): void
     {
         // markers at cues 30, 170, 230: three joined batches fail with

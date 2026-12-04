@@ -103,14 +103,22 @@ final class ScriptAnomaly
     /**
      * All letters of $text belonging to $script.
      *
+     * The \p{L} filter is load-bearing: on current PCRE builds
+     * \p{Hangul} (and every CJK script property) also matches
+     * Script=Common punctuation (、 。 「 」 ・), which falsely flagged
+     * ~700 ja captions as "Hangul characters unexpected for JA" and
+     * burned a context-free retry per caption (live it->ja #004,
+     * 2026-12-04). Punctuation is scriptless and must be ignored.
+     *
      * @return list<string>
      */
     private static function scriptLetters(string $text, string $script): array
     {
-        if (preg_match_all('/\p{' . $script . '}/u', $text, $m) === false) {
+        $m = null;
+        if (preg_match_all('/\p{' . $script . '}/u', $text, $m) === false || !isset($m[0])) {
             return [];
         }
 
-        return $m[0];
+        return array_values(array_filter($m[0], static fn (string $ch): bool => preg_match('/\p{L}/u', $ch) === 1));
     }
 }

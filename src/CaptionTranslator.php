@@ -658,7 +658,17 @@ final class CaptionTranslator
                 $probe = $this->prober->probe($probeTargets, !empty($options['force_probe']), $candidates);
                 if (is_string($probe['separator'] ?? null) && $probe['separator'] !== '') {
                     $selected = $probe['separator'];
-                    if ($selected !== "\n" && self::anyContains($work, $selected)) {
+                    if ($selected === "\n") {
+                        // the probe's last-resort candidate survived, but a
+                        // newline join flattens cue-internal line structure
+                        // and CJK engines inflate newline counts at volume -
+                        // multi with context is the stronger tool whenever
+                        // newline is the best survivor (live it->ja: newline
+                        // "won", 3 joined batches failed, then multi anyway)
+                        $data['warnings'][] = sprintf('separator probe only survivor is %s - using multi mode with context', self::separatorLabel($selected));
+                        return null;
+                    }
+                    if (self::anyContains($work, $selected)) {
                         $data['warnings'][] = sprintf('probed separator %s collides with caption text - using multi mode', self::separatorLabel($selected));
                         return null;
                     }

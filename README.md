@@ -66,7 +66,10 @@ Two batching strategies, per request:
   independently, so the surrounding captions are supplied as `context`
   (unbilled) to compensate. ja/ko engines defeat every separator at
   volume (eaten or full-width-converted, newline counts inflated), so
-  the probe returns nothing there and these targets run multi natively.
+  the probe returns nothing there and these targets run multi natively;
+  when newline is the *only* survivor the file also goes multi — a
+  newline join flattens cue-internal line structure and is the weakest
+  possible batch.
 
 Caption texts that come back identical to the source are retried once
 individually (the classic partial-passthrough symptom) and reported.

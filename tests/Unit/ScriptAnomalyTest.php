@@ -35,6 +35,19 @@ final class ScriptAnomalyTest extends TestCase
         self::assertStringContainsString('к', $hit['examples']);
     }
 
+    public function testJapanesePunctuationIsNotAnomalous(): void
+    {
+        // live it->ja regression (2026-12-04): \p{Hangul} (and every CJK
+        // script property) also matches Script=Common punctuation on
+        // current PCRE builds, so every ja caption containing 、。「」・ was
+        // flagged as "Hangul characters unexpected for JA" and retried
+        // context-free - 705 billed retries on one file. Punctuation is
+        // scriptless; only letters may be anomalous.
+        self::assertNull(ScriptAnomaly::findAnomalous('それで、今日はどうする?。', ['Hiragana', 'Katakana', 'Han']));
+        self::assertNull(ScriptAnomaly::findAnomalous('「確認」・「実行」', ['Hiragana', 'Katakana', 'Han']));
+        self::assertNull(ScriptAnomaly::findAnomalous('、。「」・', ['Hangul', 'Han']));
+    }
+
     public function testInheritedScriptIsNotAnomalous(): void
     {
         // the source caption already used Cyrillic (e.g. a quoted Russian
