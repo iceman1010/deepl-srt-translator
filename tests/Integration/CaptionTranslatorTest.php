@@ -113,6 +113,69 @@ final class CaptionTranslatorTest extends TestCase
         unlink($output);
     }
 
+    public function testJoinedBatchFallsBackWhenSegmentIsLetterless(): void
+    {
+        // separator count stays correct but the boundary is misplaced
+        // (letterless first segment) - must be treated as corruption
+        MockServer::setState(['behavior' => 'shift_separator', 'separator' => '¶', 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(1, $data['requests_fallback']);
+        self::assertSame(2, $data['requests']);
+        self::assertSame(8, $data['cues_translated']);
+        unlink($output);
+    }
+
+    public function testStickyMultiAfterTwoConsecutiveJoinedFailures(): void
+    {
+        // 90 cues -> 3 joined chunks of the default 30; every joined attempt
+        // loses its first separator, so after two consecutive failures the
+        // remaining chunks must go multi directly (no third doomed attempt)
+        MockServer::setState(['behavior' => 'drop_separator', 'separator' => '¶', 'key' => 'mock-key']);
+        $input = $this->writeCueFile(90);
+        $output = $this->tempOutput();
+
+        $result = $this->translator()->translateFile($input, $output, 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        $data = $result->toArray();
+        self::assertSame(3, $data['batches']); // default cue cap of 30
+        self::assertSame(90, $data['cues_translated']);
+        self::assertSame(2, $data['requests_fallback']); // chunks 1-2 only
+        self::assertSame(5, $data['requests']); // 2 joined + 3 multi (chunk 3 skips joined)
+        self::assertStringContainsString('joined mode failed twice in a row', implode("\n", $data['warnings']));
+        unlink($output);
+        unlink($input);
+    }
+
+    private function writeCueFile(int $count): string
+    {
+        $lines = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $lines[] = (string) $i;
+            $lines[] = sprintf(
+                '%02d:%02d:%02d,%03d --> %02d:%02d:%02d,%03d',
+                intdiv($i, 3600), intdiv($i, 60) % 60, $i % 60, 0,
+                intdiv($i + 1, 3600), intdiv($i + 1, 60) % 60, ($i + 1) % 60, 0,
+            );
+            $lines[] = 'cue number ' . $i . ' wants translation';
+            $lines[] = '';
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'dst-in-') . '.srt';
+        file_put_contents($path, implode("\n", $lines));
+
+        return $path;
+    }
+
     public function testEchoedTranslationTriggersFallback(): void
     {
         MockServer::setState(['behavior' => 'echo', 'key' => 'mock-key']);

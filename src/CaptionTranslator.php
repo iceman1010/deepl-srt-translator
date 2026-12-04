@@ -204,12 +204,22 @@ final class CaptionTranslator
             $data['batches'] = count($chunks);
             $offset = 0;
             $batchNumber = 0;
+            $consecutiveJoinedFailures = 0;
+            $stickyMulti = false;
             foreach ($chunks as $chunk) {
                 $batchNumber++;
                 $chunkIndices = array_slice($indices, $offset, count($chunk));
                 $chunkTexts = array_slice($prepared, $offset, count($chunk));
                 $offset += count($chunk);
                 $data['source_characters'] += array_sum(array_map('mb_strlen', $chunkTexts));
+
+                if ($stickyMulti) {
+                    // two consecutive joined batches already failed for this
+                    // pair - the engine demonstrably eats separators here, so
+                    // stop paying for a doomed joined attempt per batch
+                    $this->translateMulti($chunkIndices, $chunkTexts, $targetLang, $sourceLang, $options, $data, $translations, $prepared, $offset - count($chunk), $offset);
+                    continue;
+                }
 
                 $joined = implode($separator, $chunkTexts);
                 $context = $this->buildContext($prepared, $offset - count($chunk), $offset, (int) ($options['context_chars'] ?? 1200));
@@ -221,12 +231,19 @@ final class CaptionTranslator
                 $echoed = trim($output) === trim($joined);
                 if ($parts === null || ($echoed && !$sameLanguage)) {
                     $data['requests_fallback']++;
+                    $consecutiveJoinedFailures++;
                     $reason = $parts === null ? 'separator split mismatch' : 'translation echoed the input';
-                    $data['warnings'][] = sprintf('batch #%d: %s - retrying captions individually (multi mode)', $batchNumber, $reason);
+                    if ($consecutiveJoinedFailures >= 2 && count($chunks) > $batchNumber) {
+                        $stickyMulti = true;
+                        $data['warnings'][] = sprintf('batch #%d: %s - joined mode failed twice in a row, remaining batches in multi mode', $batchNumber, $reason);
+                    } else {
+                        $data['warnings'][] = sprintf('batch #%d: %s - retrying captions individually (multi mode)', $batchNumber, $reason);
+                    }
                     $this->translateMulti($chunkIndices, $chunkTexts, $targetLang, $sourceLang, $options, $data, $translations, $prepared, $offset - count($chunk), $offset);
                     continue;
                 }
 
+                $consecutiveJoinedFailures = 0;
                 foreach ($chunkIndices as $k => $index) {
                     $translations[$index] = $parts[$k];
                 }
@@ -480,8 +497,11 @@ final class CaptionTranslator
 
     /**
      * Split a joined translation back into caption segments.
-     * Returns null when the segment count does not match or a segment is
-     * empty - the caller then falls back to multi mode for that batch.
+     * Returns null when the segment count does not match, a segment is
+     * empty, or a segment contains no letter at all - the last rule catches
+     * misplaced separators (a lone quote/bracket around a boundary was
+     * observed live against JA) - the caller then falls back to multi mode
+     * for that batch.
      *
      * @return list<string>|null
      */
@@ -494,7 +514,7 @@ final class CaptionTranslator
 
         $trimmed = array_map('trim', $parts);
         foreach ($trimmed as $part) {
-            if ($part === '') {
+            if ($part === '' || preg_match('/\p{L}/u', $part) !== 1) {
                 return null;
             }
         }

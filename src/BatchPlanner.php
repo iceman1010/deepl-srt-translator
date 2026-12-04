@@ -31,7 +31,12 @@ final class BatchPlanner
     {
         $this->maxTextsPerRequest = max(1, (int) ($options['max_texts_per_request'] ?? self::MAX_TEXTS_PER_REQUEST));
         $this->maxPayloadBytes = max(2048, (int) ($options['max_payload_bytes'] ?? self::MAX_PAYLOAD_BYTES));
-        $this->maxCuesPerJoinedChunk = max(1, (int) ($options['max_cues_per_joined_chunk'] ?? 150));
+        // Live-measured against the DeepL engine: above roughly 30-40 joined
+        // cues per batch it starts merging adjacent short captions across
+        // separator boundaries (swallowing them), which forces a per-batch
+        // fallback to multi mode. 30 keeps joined batches succeeding; a
+        // failure only costs a bounded batch (blast-radius bound).
+        $this->maxCuesPerJoinedChunk = max(1, (int) ($options['max_cues_per_joined_chunk'] ?? 30));
     }
 
     /**

@@ -60,6 +60,21 @@ final class BatchPlannerTest extends TestCase
         self::assertSame($texts, array_merge(...$chunks));
     }
 
+    public function testJoinedModeDefaultCueCapIs30(): void
+    {
+        // live-measured: the engine starts merging adjacent cues above
+        // ~30-40 joined cues, so the default cap keeps batches succeeding
+        $planner = new BatchPlanner();
+        $texts = array_map(static fn (int $i): string => "line {$i}", range(1, 45));
+
+        $chunks = $planner->planJoined($texts, '|');
+
+        self::assertCount(2, $chunks);
+        self::assertCount(30, $chunks[0]);
+        self::assertCount(15, $chunks[1]);
+        self::assertSame($texts, array_merge(...$chunks));
+    }
+
     public function testJoinedModeRespectsByteBudgetIncludingSeparators(): void
     {
         $planner = new BatchPlanner(['max_payload_bytes' => 4096]);

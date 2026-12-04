@@ -49,12 +49,13 @@ use DeeplSrtTranslator\Dotenv;
 use DeeplSrtTranslator\LangCodes;
 use DeeplSrtTranslator\SeparatorProber;
 use DeeplSrtTranslator\TranslationResult;
+use DeeplSrtTranslator\UsageJournal;
 
 const VALUE_OPTIONS = [
     'env-file', 'target-lang', 'source-lang', 'mode', 'separator', 'formality', 'glossary-id',
     'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
     'output-format', 'timeout', 'max-retries', 'host', 'api-key', 'probe-targets', 'split-sentences',
-    'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical',
+    'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical', 'usage-log',
 ];
 
 const EXIT_OK = 0;
@@ -164,11 +165,16 @@ Translate options:
   --tag-handling=html|xml enable tag handling (only useful with formats the
                           subtitle parser does not already strip)
   --output-format=srt     force the output format (default: output extension)
-  --max-cues-per-chunk=150  cue cap per joined batch (blast-radius bound)
+  --max-cues-per-chunk=30   cue cap per joined batch (blast-radius bound; the
+                            engine demonstrably starts merging adjacent cues
+                            into one caption above ~30-40 joined cues)
   --max-texts-per-request=50
   --max-payload-bytes=98304
   --timeout=30            per-request HTTP timeout in seconds
   --max-retries=5         retries for 429/5xx/transport errors
+  --usage-log=<path>      JSONL journal of billed requests (default:
+                          <project>/var/usage-log.jsonl; see `usage`)
+  --no-usage-log          disable the usage journal
   --dry-run               plan batches and count characters without API calls
   --env-file=/path/.env   explicit .env location (default: ./.env next to the project)
   --json                  machine-readable summary on stdout
@@ -177,6 +183,8 @@ Translate options:
 Environment (.env, see .env.example):
   DEEPL_API_KEY           auth key (required; ":fx" keys use the free host)
   DEEPL_HOST              optional host override (or full URL, e.g. for proxies)
+  DEEPL_PROBE_CACHE       optional probe-cache path (default <project>/var/probe-cache.json)
+  DEEPL_USAGE_LOG         optional usage-journal path (default <project>/var/usage-log.jsonl)
   DEEPL_TIMEOUT, DEEPL_MAX_RETRIES
   DEEPL_TARGET_VARIANT_EN (EN-GB|EN-US), DEEPL_TARGET_VARIANT_PT (PT-BR|PT-PT)
 
@@ -199,6 +207,13 @@ function build_client(array $options, bool $requireKey): DeeplClient
         'timeout' => (float) (cfg($options, 'timeout', 'DEEPL_TIMEOUT', '30') ?? 30),
         'max_retries' => (int) (cfg($options, 'max-retries', 'DEEPL_MAX_RETRIES', '5') ?? 5),
     ];
+
+    // billed-request accounting: every successful translate call appends one
+    // JSON line to this journal (`usage` command and the dev tools read it)
+    if (empty($options['no-usage-log'])) {
+        $clientOptions['usage_log'] = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
+            ?? __DIR__ . '/../var/usage-log.jsonl');
+    }
 
     return new DeeplClient($key ?? 'unused-dry-run-key', cfg($options, 'host', 'DEEPL_HOST'), $clientOptions);
 }
@@ -300,7 +315,8 @@ if (is_string($envFile)) {
 }
 
 $projectVarDir = dirname(__DIR__) . '/var';
-$probeCache = $projectVarDir . '/probe-cache.json';
+// test runs quarantine both via env (see tests/Integration/CliTest.php)
+$probeCache = getenv('DEEPL_PROBE_CACHE') ?: ($projectVarDir . '/probe-cache.json');
 
 switch ($command) {
     case 'translate':
@@ -359,7 +375,7 @@ switch ($command) {
             'probe_targets' => $probeTargets ?? [],
             'context_chars' => (int) (cfg($options, 'context-chars', null, '1200') ?? 1200),
             'retry_identical' => !array_key_exists('retry-identical', $options) || (string) $options['retry-identical'] !== '0',
-            'max_cues_per_joined_chunk' => (int) (cfg($options, 'max-cues-per-chunk') ?? 150),
+            'max_cues_per_joined_chunk' => (int) (cfg($options, 'max-cues-per-chunk') ?? 30),
             'max_texts_per_request' => (int) (cfg($options, 'max-texts-per-request') ?? 50),
             'max_payload_bytes' => (int) (cfg($options, 'max-payload-bytes') ?? 98304),
             'output_format' => isset($options['output-format']) ? (string) $options['output-format'] : null,
@@ -436,12 +452,26 @@ switch ($command) {
         }
         $count = $usage['character_count'] ?? '?';
         $limit = $usage['character_limit'] ?? '?';
+        $journalPath = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
+            ?? __DIR__ . '/../var/usage-log.jsonl');
+        $journal = UsageJournal::summarize($journalPath);
         if ($asJson) {
-            echo json_encode(['ok' => true, 'usage' => $usage], JSON_PRETTY_PRINT) . "\n";
-        } elseif (is_int($count) && is_int($limit) && $limit > 0) {
-            printf("characters this billing period: %s / %s (%.1f%% used)\n", number_format($count), number_format($limit), $count / $limit * 100);
+            echo json_encode(['ok' => true, 'usage' => $usage, 'journal' => $journal], JSON_PRETTY_PRINT) . "\n";
         } else {
-            echo json_encode($usage, JSON_PRETTY_PRINT) . "\n";
+            if (is_int($count) && is_int($limit) && $limit > 0) {
+                printf("characters this billing period: %s / %s (%.1f%% used)\n", number_format($count), number_format($limit), $count / $limit * 100);
+            } else {
+                echo json_encode($usage, JSON_PRETTY_PRINT) . "\n";
+            }
+            printf(
+                "journaled requests: %d (billed %s chars) - journal: %s\n",
+                $journal['total']['requests'],
+                number_format($journal['total']['characters']),
+                $journalPath,
+            );
+            foreach (array_slice($journal['days'], -7) as $day => $stats) {
+                printf("  %s  %4d requests  %s chars\n", $day, $stats['requests'], number_format($stats['characters']));
+            }
         }
         exit(EXIT_OK);
 

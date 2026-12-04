@@ -31,12 +31,17 @@ final class DeeplClient
     private readonly int $maxRetries;
     private readonly float $timeout;
     private readonly float $retryBaseDelay;
+    private readonly ?UsageJournal $journal;
 
     /** @var array{status: int, body: string, traceId: ?string, headers: array<string, string>} */
     private array $lastResponse = ['status' => 0, 'body' => '', 'traceId' => null, 'headers' => []];
 
     /**
-     * @param array{max_retries?: int, timeout?: float, retry_base_delay?: float} $options
+     * @param array{max_retries?: int, timeout?: float, retry_base_delay?: float, usage_log?: ?string} $options
+     *
+     * `usage_log` points at a JSONL file that records every billed request
+     * (see UsageJournal); default null = no journaling. The CLI sets it to
+     * var/usage-log.jsonl unless --no-usage-log is given.
      */
     public function __construct(
         private readonly string $authKey,
@@ -59,6 +64,9 @@ final class DeeplClient
         $this->maxRetries = max(0, (int) ($options['max_retries'] ?? 5));
         $this->timeout = max(1.0, (float) ($options['timeout'] ?? 30.0));
         $this->retryBaseDelay = max(0.0, (float) ($options['retry_base_delay'] ?? 0.4));
+        $this->journal = isset($options['usage_log']) && is_string($options['usage_log']) && $options['usage_log'] !== ''
+            ? new UsageJournal($options['usage_log'])
+            : null;
     }
 
     public function baseUrl(): string
@@ -151,6 +159,8 @@ final class DeeplClient
                 $billed += $translation['billed_characters'];
             }
         }
+
+        $this->journal?->record($billed, $targetLang, $sourceLang, count($texts));
 
         return new TranslateResponse($translations, $billed, $raw['traceId']);
     }

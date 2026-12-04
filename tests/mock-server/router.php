@@ -14,6 +14,9 @@ declare(strict_types=1);
  *   ok                translate every text: "»<text>«" (preserves everything inside)
  *   echo              return texts unchanged (passthrough simulation)
  *   drop_separator    like "ok", but removes the first occurrence of state.separator
+ *   shift_separator   like "ok", but moves the first occurrence of state.separator
+ *                     to directly after the first output character (misplaced
+ *                     boundary: count stays correct, first segment letterless)
  *   collapse_newlines like "ok", but replaces \n with spaces
  *   wrong_count       like "ok", but returns one translation fewer than requested
  *   status_once       respond with state.status (+ Retry-After) for state.times
@@ -139,6 +142,14 @@ if ($method === 'POST' && $path === '/v2/translate') {
             $pos = strpos($translated, $state['separator']);
             if ($pos !== false) {
                 $translated = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+            }
+        }
+        if ($behavior === 'shift_separator' && isset($state['separator']) && is_string($state['separator'])) {
+            $pos = strpos($translated, $state['separator']);
+            if ($pos !== false) {
+                $without = substr($translated, 0, $pos) . substr($translated, $pos + strlen($state['separator']));
+                // re-insert directly after the first character (mb-safe)
+                $translated = mb_substr($without, 0, 1) . $state['separator'] . mb_substr($without, 1);
             }
         }
         if ($behavior === 'collapse_newlines') {

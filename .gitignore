@@ -23,6 +23,9 @@ var/
 .phpunit.cache*/
 tests/.mock-state.json
 
+# Agent-owned dev tooling (see docs/scripts/README.md)
+docs/
+
 # Dependencies
 vendor/
 tests/compat/legacy/vendor/

@@ -132,6 +132,36 @@ final class SeparatorProberTest extends TestCase
         self::assertTrue($result['newlines_preserved']);
     }
 
+    public function testMisplacedSeparatorDisqualifiesCandidate(): void
+    {
+        // count stays correct but the separator lands directly after the
+        // first output character, leaving a letterless first segment -
+        // the live-observed JA "#" misplacement
+        MockServer::setState(['behavior' => 'shift_separator', 'separator' => '#', 'key' => 'mock-key']);
+
+        $result = $this->prober()->probe(['DE'], true, ['#'], false);
+
+        self::assertNull($result['separator']);
+        self::assertFalse($result['details']['#']['targets']['DE']['ok']);
+        self::assertStringContainsString('letterless', $result['details']['#']['targets']['DE']['reason']);
+        self::assertNull($this->prober()->cached()); // failures are not cached
+    }
+
+    public function testStaleCacheIsReProbed(): void
+    {
+        $this->prober()->probe(['DE']);
+        $hits = $this->translateHits();
+
+        // age the cached result beyond the 30-day TTL
+        $data = json_decode((string) file_get_contents($this->cacheFile), true);
+        $data['checked_at'] = gmdate('c', time() - 31 * 86400);
+        file_put_contents($this->cacheFile, json_encode($data, JSON_PRETTY_PRINT));
+
+        $this->prober()->probe(['DE']);
+
+        self::assertGreaterThan($hits, $this->translateHits()); // re-probed
+    }
+
     public function testCachedAccessorReturnsNullWithoutProbe(): void
     {
         $prober = $this->prober();

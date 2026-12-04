@@ -15,13 +15,31 @@ namespace DeeplSrtTranslator;
  * dominate the production failure catalog). A candidate passes when:
  *   - the separator appears exactly (texts - 1) times in the translation,
  *   - no segment around it is empty,
+ *   - every segment contains at least one letter (rules out misplaced
+ *     separators - observed live: a JA translation moved "#" inside a
+ *     quotation bracket, leaving a letterless first segment),
  *   - the translation differs from the input (rules out a silent echo).
  *
  * Results are cached (default: var/probe-cache.json) keyed to a fingerprint
- * of the API key, so probing normally happens once per key.
+ * of the API key and a FORMAT_VERSION stamp, so probing normally happens
+ * once per key; stale results (older acceptance rules, or older than 30
+ * days) are discarded and re-probed.
  */
 final class SeparatorProber
 {
+    /**
+     * Cache-format stamp. Bump whenever probe acceptance rules change, so
+     * results cached under the old rules are discarded (see readCache()).
+     */
+    private const CACHE_VERSION = 2;
+
+    /**
+     * Cached probe results expire: DeepL's separator handling has been
+     * observed to change server-side over time (a separator stable for
+     * years suddenly failing), so the choice is re-verified periodically.
+     */
+    private const CACHE_TTL_SECONDS = 30 * 86400;
+
     /**
      * Probing priority order. A non-newline separator is preferred: it
      * preserves the two-line structure inside cues, while "\n" as separator
@@ -173,12 +191,21 @@ final class SeparatorProber
             ];
         }
         foreach ($parts as $part) {
-            if (trim($part) === '') {
+            $part = trim($part);
+            if ($part === '') {
                 return ['ok' => false, 'reason' => 'empty segment after split', 'input' => $input, 'output' => $output];
+            }
+            if (preg_match('/\p{L}/u', $part) !== 1) {
+                return [
+                    'ok' => false,
+                    'reason' => 'letterless segment after split (misplaced separator)',
+                    'input' => $input,
+                    'output' => $output,
+                ];
             }
         }
 
-        return ['ok' => true, 'reason' => 'separator survived, all segments non-empty', 'input' => $input, 'output' => $output];
+        return ['ok' => true, 'reason' => 'separator survived, all segments non-empty and lettered', 'input' => $input, 'output' => $output];
     }
 
     /**
@@ -221,6 +248,15 @@ final class SeparatorProber
         if (!is_array($data) || ($data['key_fingerprint'] ?? '') !== $this->keyFingerprint()) {
             return null;
         }
+        // results probed under older acceptance rules are not trusted
+        if ((int) ($data['format_version'] ?? 0) < self::CACHE_VERSION) {
+            return null;
+        }
+        // and neither are results past the TTL (engine behavior drifts)
+        $checkedAt = strtotime((string) ($data['checked_at'] ?? ''));
+        if ($checkedAt === false || (time() - $checkedAt) > self::CACHE_TTL_SECONDS) {
+            return null;
+        }
 
         return $data;
     }
@@ -231,6 +267,7 @@ final class SeparatorProber
             return;
         }
 
+        $result['format_version'] = self::CACHE_VERSION;
         $result['key_fingerprint'] = $this->keyFingerprint();
         $dir = dirname($this->cacheFile);
         if (!is_dir($dir)) {

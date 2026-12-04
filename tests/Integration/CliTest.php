@@ -14,11 +14,25 @@ use PHPUnit\Framework\TestCase;
 final class CliTest extends TestCase
 {
     private string $bin;
+    private string $probeCache;
+    private string $usageLog;
 
     protected function setUp(): void
     {
         MockServer::reset();
         $this->bin = dirname(__DIR__, 2) . '/bin/deepl-srt-translate';
+        // CLI subprocess runs must never touch the project's real var/ state
+        // (probe cache, usage journal) - quarantine both per test
+        $this->probeCache = tempnam(sys_get_temp_dir(), 'dst-cli-cache-');
+        $this->usageLog = tempnam(sys_get_temp_dir(), 'dst-cli-journal-');
+        @unlink($this->probeCache);
+        @unlink($this->usageLog);
+    }
+
+    protected function tearDown(): void
+    {
+        @unlink($this->probeCache);
+        @unlink($this->usageLog);
     }
 
     public static function setUpBeforeClass(): void
@@ -37,8 +51,10 @@ final class CliTest extends TestCase
      */
     private function runCli(array $args): array
     {
-        $command = 'env -u DEEPL_API_KEY -u DEEPL_HOST '
-            . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->bin);
+        $command = 'env -u DEEPL_API_KEY -u DEEPL_HOST'
+            . ' DEEPL_PROBE_CACHE=' . escapeshellarg($this->probeCache)
+            . ' DEEPL_USAGE_LOG=' . escapeshellarg($this->usageLog)
+            . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->bin);
         foreach ($args as $arg) {
             $command .= ' ' . escapeshellarg($arg);
         }
@@ -198,29 +214,65 @@ final class CliTest extends TestCase
 
     public function testProbeCommandReportsTheChosenSeparator(): void
     {
-        $probeCache = dirname(__DIR__, 2) . '/var/probe-cache.json';
-        @unlink($probeCache);
-
         $result = $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
 
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertStringContainsString('chosen separator', $result['stdout']);
-        self::assertFileExists($probeCache);
-        @unlink($probeCache);
+        self::assertFileExists($this->probeCache);
+    }
+
+    public function testCliRunsKeepProjectStateQuarantined(): void
+    {
+        // probe runs must never leak into the project's real journal or cache
+        $projectCache = dirname(__DIR__, 2) . '/var/probe-cache.json';
+        $projectJournal = dirname(__DIR__, 2) . '/var/usage-log.jsonl';
+        $cacheMtime = is_file($projectCache) ? filemtime($projectCache) : null;
+        $journalSize = is_file($projectJournal) ? filesize($projectJournal) : null;
+
+        $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
+        $this->runTranslate($this->fixture('basic.srt'), $this->tempOutput());
+
+        clearstatcache(true, $projectCache);
+        clearstatcache(true, $projectJournal);
+        self::assertSame($cacheMtime, is_file($projectCache) ? filemtime($projectCache) : null);
+        self::assertSame($journalSize, is_file($projectJournal) ? filesize($projectJournal) : null);
+        // while the quarantined files did receive the traffic
+        self::assertFileExists($this->probeCache);
+        self::assertFileExists($this->usageLog);
     }
 
     public function testTranslateUsesProbedSeparatorWhenNoneIsGiven(): void
     {
-        $probeCache = dirname(__DIR__, 2) . '/var/probe-cache.json';
-        @unlink($probeCache);
         $output = $this->tempOutput();
 
         $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--separator=']);
 
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertFileExists($output);
+        self::assertFileExists($this->probeCache);
         unlink($output);
-        @unlink($probeCache);
+    }
+
+    public function testTranslateWithUsageLogJournalsBilledRequests(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertFileExists($this->usageLog);
+        $lines = file($this->usageLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        self::assertNotFalse($lines);
+        // request 1: the joined batch; request 2: the identical-caption retry
+        // round (the mock only marks the first/last joined segment, so the
+        // 6 middle captions come back identical and are retried as text[])
+        self::assertCount(2, $lines);
+        $first = json_decode((string) $lines[0], true);
+        $second = json_decode((string) $lines[1], true);
+        self::assertSame(1, $first['texts']);
+        self::assertSame('DE', $first['target']);
+        self::assertSame(6, $second['texts']);
+        unlink($output);
     }
 
     public function testHelpExitsZero(): void

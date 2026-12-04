@@ -37,8 +37,11 @@ Two batching strategies, per request:
   that verifies a candidate character survives translation unchanged for
   your target language(s), and is checked against the file's own text so it
   can't collide with real content. If a batch cannot be split back into the
-  exact number of segments — or comes back as an echo — that batch is
-  automatically retried in `multi` mode.
+  exact number of non-empty, letter-bearing segments — or comes back as an
+  echo — that batch is automatically retried in `multi` mode. After **two
+  consecutive joined failures** the remaining batches of the file go to
+  `multi` directly (the engine has demonstrated it eats separators for this
+  pair; no point paying for another doomed joined attempt per batch).
 - **`multi`** — each caption is one entry of the `text[]` array (officially
   supported batching, max 50 entries/request). Each entry is translated
   independently, so the surrounding captions are supplied as `context`
@@ -68,7 +71,7 @@ others to `api.deepl.com`. Real environment variables win over `.env`.
 ```bash
 bin/deepl-srt-translate translate input.srt output.srt --target-lang=de
 bin/deepl-srt-translate probe            # find a separator that survives
-bin/deepl-srt-translate usage            # billing-period consumption
+bin/deepl-srt-translate usage            # billing-period consumption + journal
 bin/deepl-srt-translate languages        # live language list
 ```
 
@@ -76,7 +79,10 @@ Recommended first step after setup: run `probe` once. It costs a few small
 requests, verifies each separator candidate against your target languages
 (English → `DE,FR,NL,SL` by default) and caches the result per API key in
 `var/probe-cache.json`. Translations then probe lazily for their own target
-language if no cached result matches.
+language if no cached result matches. Cache entries expire after **30 days**
+and are stamped with the acceptance-rule version — DeepL's separator
+handling is known to change server-side over time (separators stable for
+years have broken), so results are re-verified rather than trusted forever.
 
 Common options (see `deepl-srt-translate help` for all):
 
@@ -92,7 +98,7 @@ Common options (see `deepl-srt-translate help` for all):
 | `--env-file=path` | explicit `.env` location (default: `./.env`) |
 | `--retry-identical=0` | disable the identical-caption retry round |
 | `--context-chars=1200` | caption context sent per request, unbilled |
-| `--max-cues-per-chunk=150` | blast-radius bound for one joined batch |
+| `--max-cues-per-chunk=30` | blast-radius bound for one joined batch; also the empirical sweet spot — the engine demonstrably starts merging adjacent cues into one caption above ~30–40 joined cues, which would force the whole batch to fall back |
 | `--output-format=srt` | force the output format (default: output extension) |
 
 Exit codes: `0` success · `1` translation/API failure · `2` usage/config
@@ -101,13 +107,29 @@ error. API errors carry DeepL's `X-Trace-ID` for support tickets; HTTP 456
 transport errors are retried with exponential backoff + jitter, honoring
 `Retry-After`.
 
+## Usage accounting
+
+Every billed request appends one JSON line to `var/usage-log.jsonl`
+(git-ignored) — timestamp, billed characters, language pair, text count.
+Failed and unbilled requests are never journaled. Check it any time:
+
+```bash
+bin/deepl-srt-translate usage            # account counter + last 7 days
+bin/deepl-srt-translate usage --json     # machine-readable, full day list
+```
+
+Disable with `--no-usage-log`, relocate with `--usage-log=<path>` (or
+`DEEPL_USAGE_LOG`). Library users opt in via the client:
+`new DeeplClient($key, null, ['usage_log' => __DIR__ . '/var/usage-log.jsonl'])`.
+
 ## Limits and batching (researched, not assumed)
 
 - `text[]`: at most **50 entries per request** → `multi` batches are capped.
 - request body: at most **128 KiB** → this tool budgets 96 KiB of text per
   batch for the JSON envelope.
-- joined batches are additionally capped at 150 cues so a separator failure
-  only falls back for a bounded batch.
+- joined batches are additionally capped at 30 cues — live-measured against
+  the engine, which merges adjacent short captions (swallowing separators)
+  once a joined batch grows beyond ~30–40 cues.
 - billing counts **source** characters (Unicode code points) — the summary
   shows DeepL's billed count via `show_billed_characters` alongside its own.
 - `context` is not billed.
