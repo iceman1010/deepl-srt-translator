@@ -84,6 +84,30 @@ warnings, never shipped silently. Disable with `--retry-script-anomaly=0`.
 
 ## Install
 
+### PHAR (end users)
+
+A self-contained PHAR is attached to every [GitHub release](https://github.com/iceman1010/deepl-srt-translator/releases)
+(built automatically when `VERSION` changes and tests pass). No composer,
+no checkout — just PHP >= 8.1 with the phar, mbstring and json extensions:
+
+```bash
+curl -LO https://github.com/iceman1010/deepl-srt-translator/releases/latest/download/deepl-srt-translator.phar
+chmod +x deepl-srt-translator.phar
+mv deepl-srt-translator.phar ~/.local/bin/deepl-srt-translate   # or /usr/local/bin
+deepl-srt-translate version
+
+# later, self-update to the latest release (or a specific one):
+deepl-srt-translate --update
+deepl-srt-translate --update=1.2.3
+```
+
+The PHAR keeps its state in the working directory: `.env` is picked up from
+the CWD first, and the probe cache / usage journal are written to
+`$PWD/var/` (override with `--probe-targets`/`--usage-log` or the
+`DEEPL_PROBE_CACHE`/`DEEPL_USAGE_LOG` env vars as usual).
+
+### Development checkout
+
 ```bash
 composer install
 ```

@@ -48,6 +48,7 @@ use DeeplSrtTranslator\DeeplQuotaExceededException;
 use DeeplSrtTranslator\Dotenv;
 use DeeplSrtTranslator\LangCodes;
 use DeeplSrtTranslator\SeparatorProber;
+use DeeplSrtTranslator\SelfUpdater;
 use DeeplSrtTranslator\TranslationResult;
 use DeeplSrtTranslator\UsageJournal;
 
@@ -148,7 +149,11 @@ Usage:
   deepl-srt-translate probe    [--targets=DE,FR,NL,SL] [--force]
   deepl-srt-translate usage
   deepl-srt-translate languages
+  deepl-srt-translate version
   deepl-srt-translate help
+
+  --update[=1.2.3]        PHAR only: self-update to the latest (or given)
+                          GitHub release of this tool
 
 Translate options:
   --target-lang=de        target language (required; e.g. en, en-US, sl, PT-BR)
@@ -220,8 +225,11 @@ function build_client(array $options, bool $requireKey): DeeplClient
     // billed-request accounting: every successful translate call appends one
     // JSON line to this journal (`usage` command and the dev tools read it)
     if (empty($options['no-usage-log'])) {
+        // $projectVarDir is not in scope here (function) - recompute; inside
+        // the PHAR the archive is read-only, so state lives in the CWD
+        $defaultVarDir = \Phar::running(false) !== '' ? getcwd() : dirname(__DIR__);
         $clientOptions['usage_log'] = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
-            ?? __DIR__ . '/../var/usage-log.jsonl');
+            ?? $defaultVarDir . '/var/usage-log.jsonl');
     }
 
     return new DeeplClient($key ?? 'unused-dry-run-key', cfg($options, 'host', 'DEEPL_HOST'), $clientOptions);
@@ -309,6 +317,18 @@ function print_result(TranslationResult $result, array $options): void
 $command = $positional[0] ?? 'help';
 $asJson = !empty($options['json']);
 
+// --update/--version must win over the implicit help command (a bare
+// "deepl-srt-translate --update" has no positional command at all)
+if (isset($options['update'])) {
+    // bool true for a bare --update, string for --update=1.2.3
+    exit(SelfUpdater::update($options['update'] === true ? null : (string) $options['update']));
+}
+
+if ($command === 'version' || !empty($options['version'])) {
+    echo 'deepl-srt-translate v' . SelfUpdater::version() . "\n";
+    exit(EXIT_OK);
+}
+
 if ($command === 'help' || !empty($options['help'])) {
     print_usage();
     exit(EXIT_OK);
@@ -323,7 +343,10 @@ if (is_string($envFile)) {
     Dotenv::load($envFile);
 }
 
-$projectVarDir = dirname(__DIR__) . '/var';
+// Inside the PHAR, dirname(__DIR__) points into the read-only archive -
+// state must live beside the user's working directory instead.
+$inPhar = \Phar::running(false) !== '';
+$projectVarDir = $inPhar ? getcwd() . '/var' : dirname(__DIR__) . '/var';
 // test runs quarantine both via env (see tests/Integration/CliTest.php)
 $probeCache = getenv('DEEPL_PROBE_CACHE') ?: ($projectVarDir . '/probe-cache.json');
 
@@ -468,7 +491,7 @@ switch ($command) {
         $count = $usage['character_count'] ?? '?';
         $limit = $usage['character_limit'] ?? '?';
         $journalPath = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
-            ?? __DIR__ . '/../var/usage-log.jsonl');
+            ?? $projectVarDir . '/usage-log.jsonl');
         $journal = UsageJournal::summarize($journalPath);
         if ($asJson) {
             echo json_encode(['ok' => true, 'usage' => $usage, 'journal' => $journal], JSON_PRETTY_PRINT) . "\n";

@@ -30,6 +30,9 @@ docs/
 vendor/
 tests/compat/legacy/vendor/
 
+# PHAR build output
+build/
+
 # OS / editor noise
 .DS_Store
 *.swp
