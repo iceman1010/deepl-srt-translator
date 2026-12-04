@@ -2,7 +2,7 @@
     "name": "ai-opensubtitles/deepl-srt-translator",
     "description": "Translate subtitle files through the DeepL text translation endpoint with strict 1:1 cue mapping - no document translation, no re-segmentation, no backward merges.",
     "type": "library",
-    "license": "MIT",
+    "license": "proprietary",
     "keywords": ["subtitles", "srt", "vtt", "deepl", "translation", "captions"],
     "require": {
         "php": ">=8.1",

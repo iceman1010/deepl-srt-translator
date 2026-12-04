@@ -1,21 +1,33 @@
-MIT License
+# DeepL SRT Translator - License
 
-Copyright (c) 2026 iceman1010
+Copyright (c) 2026 iceman1010. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+## Granted rights
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+You may download, install, run, copy, study, and modify this software, and use
+it or your own modifications of it for your own purposes - personal or
+commercial - including translating subtitles for projects you yourself work
+on.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+## Reserved rights
+
+You may NOT:
+
+- offer this software, or a service substantially based on it, to third
+  parties as a hosted or remote service (Software-as-a-Service, API
+  provisioning, or any form where the software runs for someone other than
+  yourself);
+- sell, sublicense, or redistribute the software commercially, whether as-is
+  or in modified form, in any way not covered by the granted rights above;
+- claim the software or its modifications as your original work.
+
+In short: everyone may run this tool for their own use. Only the author may
+operate it as a service.
+
+## No warranty
+
+This software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose, and non-infringement. In no event shall the
+authors or copyright holders be liable for any claim, damages, or other
+liability arising from, out of, or in connection with the software.
