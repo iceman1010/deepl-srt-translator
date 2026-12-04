@@ -59,13 +59,26 @@ final class CliTest extends TestCase
             $command .= ' ' . escapeshellarg($arg);
         }
 
+        // per-run temp file for stderr capture - a hardcoded path broke CI
+        // (runners have no such directory; the shell then fails the whole
+        // command with exit 2 and empty stdout before the CLI even starts)
+        $stderrFile = tempnam(sys_get_temp_dir(), 'dst-cli-err-');
         $stdout = $stderr = '';
-        exec($command . ' 2>/tmp/opencode/dst-cli-stderr', $outputLines, $exitCode);
+        exec($command . ' 2>' . escapeshellarg((string) $stderrFile), $outputLines, $exitCode);
         $stdout = implode("\n", $outputLines);
-        $stderr = (string) file_get_contents('/tmp/opencode/dst-cli-stderr');
-        @unlink('/tmp/opencode/dst-cli-stderr');
+        $stderr = (string) file_get_contents((string) $stderrFile);
+        @unlink((string) $stderrFile);
 
         return ['exit' => $exitCode, 'stdout' => $stdout, 'stderr' => $stderr];
+    }
+
+    /**
+     * Machine-independent scratch path (need not exist; the OS temp dir is
+     * writable everywhere the tests run).
+     */
+    private function scratch(string $name): string
+    {
+        return sys_get_temp_dir() . '/dst-cli-' . $name;
     }
 
     /**
@@ -80,7 +93,7 @@ final class CliTest extends TestCase
             '--separator=¶',
             '--api-key=mock-key',
             '--host=' . MockServer::url(),
-            '--env-file=/tmp/opencode/dst-no.env',
+            '--env-file=' . $this->scratch('no.env'),
         ], $extra));
     }
 
@@ -137,7 +150,7 @@ final class CliTest extends TestCase
 
         $result = $this->runCli([
             'translate', $this->fixture('basic.srt'), $output,
-            '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env',
+            '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env'),
         ]);
 
         self::assertSame(2, $result['exit']);
@@ -150,7 +163,7 @@ final class CliTest extends TestCase
 
         $result = $this->runCli([
             'translate', $this->fixture('basic.srt'), $output,
-            '--target-lang=de', '--env-file=/tmp/opencode/dst-no.env',
+            '--target-lang=de', '--env-file=' . $this->scratch('no.env'),
         ]);
 
         self::assertSame(2, $result['exit']);
@@ -163,7 +176,7 @@ final class CliTest extends TestCase
 
         $result = $this->runCli([
             'translate', $this->fixture('basic.srt'), $output,
-            '--target-lang=xx', '--api-key=mock-key', '--env-file=/tmp/opencode/dst-no.env',
+            '--target-lang=xx', '--api-key=mock-key', '--env-file=' . $this->scratch('no.env'),
         ]);
 
         self::assertSame(2, $result['exit']);
@@ -173,8 +186,8 @@ final class CliTest extends TestCase
     public function testInputFileNotFoundIsAUsageError(): void
     {
         $result = $this->runCli([
-            'translate', '/tmp/opencode/dst-missing.srt', $this->tempOutput(),
-            '--target-lang=de', '--api-key=mock-key', '--env-file=/tmp/opencode/dst-no.env',
+            'translate', $this->scratch('missing.srt'), $this->tempOutput(),
+            '--target-lang=de', '--api-key=mock-key', '--env-file=' . $this->scratch('no.env'),
         ]);
 
         self::assertSame(2, $result['exit']);
@@ -195,7 +208,7 @@ final class CliTest extends TestCase
 
     public function testUsageCommand(): void
     {
-        $result = $this->runCli(['usage', '--json', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
+        $result = $this->runCli(['usage', '--json', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
 
         self::assertSame(0, $result['exit'], $result['stderr']);
         $json = json_decode($result['stdout'], true);
@@ -205,7 +218,7 @@ final class CliTest extends TestCase
 
     public function testLanguagesCommand(): void
     {
-        $result = $this->runCli(['languages', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
+        $result = $this->runCli(['languages', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
 
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertStringContainsString('DE', $result['stdout']);
@@ -214,7 +227,7 @@ final class CliTest extends TestCase
 
     public function testProbeCommandReportsTheChosenSeparator(): void
     {
-        $result = $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
+        $result = $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
 
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertStringContainsString('chosen separator', $result['stdout']);
@@ -229,7 +242,7 @@ final class CliTest extends TestCase
         $cacheMtime = is_file($projectCache) ? filemtime($projectCache) : null;
         $journalSize = is_file($projectJournal) ? filesize($projectJournal) : null;
 
-        $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=/tmp/opencode/dst-no.env']);
+        $this->runCli(['probe', '--targets=DE', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
         $this->runTranslate($this->fixture('basic.srt'), $this->tempOutput());
 
         clearstatcache(true, $projectCache);
@@ -305,7 +318,7 @@ final class CliTest extends TestCase
 
     public function testEnvFileProvidesTheApiKey(): void
     {
-        $envFile = '/tmp/opencode/dst-test.env';
+        $envFile = $this->scratch('test.env');
         file_put_contents($envFile, 'DEEPL_API_KEY=mock-key' . "\n" . 'DEEPL_HOST=' . MockServer::url() . "\n");
         $output = $this->tempOutput();
 
