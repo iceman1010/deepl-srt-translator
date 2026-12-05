@@ -64,6 +64,26 @@ const EXIT_FAILURE = 1;
 const EXIT_USAGE = 2;
 
 /**
+ * Single-letter aliases for the everyday options. Advanced/rare flags stay
+ * long-only - 26 letters cannot cover 30+ options, so only the frequent
+ * ones get short forms.
+ */
+const SHORT_ALIASES = [
+    'h' => 'help',
+    'v' => 'version',
+    'u' => 'update',
+    't' => 'target-lang',
+    's' => 'source-lang',
+    'f' => 'formality',
+    'o' => 'output-format',
+    'g' => 'glossary-id',
+    'e' => 'env-file',
+    'd' => 'dry-run',
+    'j' => 'json',
+    'q' => 'quiet',
+];
+
+/**
  * @return array{0: list<string>, 1: array<string, string|bool>}
  */
 function parse_args(array $argv): array
@@ -78,6 +98,10 @@ function parse_args(array $argv): array
                 $positional[] = $argv[$j];
             }
             break;
+        }
+        // -t de / -t=de behave exactly like --target-lang de / --target-lang=de
+        if (preg_match('/^-([a-z])(?:=(.*))?$/i', $arg, $m) && isset(SHORT_ALIASES[strtolower($m[1])])) {
+            $arg = '--' . SHORT_ALIASES[strtolower($m[1])] . (isset($m[2]) ? '=' . $m[2] : '');
         }
         if (str_starts_with($arg, '--')) {
             $body = substr($arg, 2);
@@ -201,6 +225,14 @@ Environment (.env, see .env.example):
   DEEPL_USAGE_LOG         optional usage-journal path (default <project>/var/usage-log.jsonl)
   DEEPL_TIMEOUT, DEEPL_MAX_RETRIES
   DEEPL_TARGET_VARIANT_EN (EN-GB|EN-US), DEEPL_TARGET_VARIANT_PT (PT-BR|PT-PT)
+
+deepl-srt-translate --version / --update[=1.2.3]
+
+Short aliases (exactly equivalent to their long forms):
+  -t=target-lang  -s=source-lang   -f=formality   -o=output-format
+  -g=glossary-id  -e=env-file      -d=dry-run     -j=json
+  -q=quiet        -v=version       -u=update      -h=help
+e.g.: deepl-srt-translate translate in.srt out.srt -t de
 
 Exit codes: 0 success, 1 translation/API failure, 2 usage/config error.
 

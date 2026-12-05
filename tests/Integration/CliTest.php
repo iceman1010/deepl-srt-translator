@@ -22,9 +22,11 @@ final class CliTest extends TestCase
         MockServer::reset();
         $this->bin = dirname(__DIR__, 2) . '/bin/deepl-srt-translate';
         // CLI subprocess runs must never touch the project's real var/ state
-        // (probe cache, usage journal) - quarantine both per test
-        $this->probeCache = tempnam(sys_get_temp_dir(), 'dst-cli-cache-');
-        $this->usageLog = tempnam(sys_get_temp_dir(), 'dst-cli-journal-');
+        // (probe cache, usage journal) - quarantine both per test. Scratch
+        // lives in the git-ignored var/tmp/ inside the project, never in
+        // agent-specific or machine-specific paths.
+        $this->probeCache = tempnam($this->scratchDir(), 'dst-cli-cache-');
+        $this->usageLog = tempnam($this->scratchDir(), 'dst-cli-journal-');
         @unlink($this->probeCache);
         @unlink($this->usageLog);
     }
@@ -33,6 +35,11 @@ final class CliTest extends TestCase
     {
         @unlink($this->probeCache);
         @unlink($this->usageLog);
+        // sweep any scratch files this test left behind (var/tmp is
+        // git-ignored, but a tidy test cleans up after itself)
+        foreach (glob($this->scratchDir() . '/dst-cli-*') ?: [] as $file) {
+            @unlink((string) $file);
+        }
     }
 
     public static function setUpBeforeClass(): void
@@ -42,7 +49,7 @@ final class CliTest extends TestCase
 
     private function tempOutput(string $ext = 'srt'): string
     {
-        return tempnam(sys_get_temp_dir(), 'dst-cli-') . '.' . $ext;
+        return tempnam($this->scratchDir(), 'dst-cli-out-') . '.' . $ext;
     }
 
     /**
@@ -59,10 +66,10 @@ final class CliTest extends TestCase
             $command .= ' ' . escapeshellarg($arg);
         }
 
-        // per-run temp file for stderr capture - a hardcoded path broke CI
-        // (runners have no such directory; the shell then fails the whole
-        // command with exit 2 and empty stdout before the CLI even starts)
-        $stderrFile = tempnam(sys_get_temp_dir(), 'dst-cli-err-');
+        // per-run temp file for stderr capture - a hardcoded scratch path
+        // broke CI (the shell then failed the whole command with exit 2 and
+        // empty stdout before the CLI even started)
+        $stderrFile = tempnam($this->scratchDir(), 'dst-cli-err-');
         $stdout = $stderr = '';
         exec($command . ' 2>' . escapeshellarg((string) $stderrFile), $outputLines, $exitCode);
         $stdout = implode("\n", $outputLines);
@@ -73,12 +80,26 @@ final class CliTest extends TestCase
     }
 
     /**
-     * Machine-independent scratch path (need not exist; the OS temp dir is
-     * writable everywhere the tests run).
+     * Git-ignored scratch directory inside the project (var/tmp). Test
+     * scratch must never live in machine- or agent-specific absolute paths.
+     */
+    private function scratchDir(): string
+    {
+        $dir = dirname(__DIR__, 2) . '/var/tmp';
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        return $dir;
+    }
+
+    /**
+     * Scratch path inside the project (need not exist; the directory is
+     * created on demand).
      */
     private function scratch(string $name): string
     {
-        return sys_get_temp_dir() . '/dst-cli-' . $name;
+        return $this->scratchDir() . '/' . $name;
     }
 
     /**
@@ -307,6 +328,34 @@ final class CliTest extends TestCase
 
         self::assertSame(0, $result['exit']);
         self::assertStringContainsString('Usage:', $result['stdout']);
+    }
+
+    public function testShortFlagsBehaveLikeTheirLongForms(): void
+    {
+        // space form (-t de) and equals form (-t=de) must both work, and
+        // bool aliases (-j) must be recognized like their long forms
+        MockServer::setState(['behavior' => 'ok', 'key' => 'mock-key']);
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['-t', 'de', '-j']);
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        $payload = json_decode($result['stdout'], true)['result'] ?? null;
+        self::assertNotNull($payload, 'short -t/-j must produce the JSON summary');
+        unlink($output);
+
+        $output2 = $this->tempOutput();
+        $result2 = $this->runTranslate($this->fixture('basic.srt'), $output2, ['-t=de']);
+        self::assertSame(0, $result2['exit'], $result2['stderr']);
+        self::assertFileExists($output2);
+        unlink($output2);
+    }
+
+    public function testShortVersionFlag(): void
+    {
+        $result = $this->runCli(['-v']);
+
+        self::assertSame(0, $result['exit']);
+        self::assertStringContainsString('deepl-srt-translate v', $result['stdout']);
     }
 
     public function testUnknownCommandIsAUsageError(): void

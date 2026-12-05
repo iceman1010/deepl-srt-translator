@@ -8,6 +8,11 @@ structurally impossible.
 PHP ≥ 8.1 · no runtime dependencies except `mantas-done/subtitles`
 (`^0.3.10 || ^1.0`, both supported) · curl with a stream fallback.
 
+**Which one do you need?**
+
+- You just want to translate subtitle files → [For CLI users](#for-cli-users-no-coding) — download one file, run one command.
+- You want to integrate translation into your own PHP app → [For developers](#for-developers) — `composer require` and a handful of classes.
+
 ## Why not DeepL document translation?
 
 Translating subtitle *documents* lets the engine re-segment the content: it
@@ -82,103 +87,359 @@ chimeras (live en→nl case: "tox screen" translated mid-batch as
 "toxкологически"). Anomalies that survive the retry are reported as
 warnings, never shipped silently. Disable with `--retry-script-anomaly=0`.
 
-## Install
+## For CLI users (no coding)
 
-### PHAR (end users)
+You download one file, put your DeepL key in a text file, and run one
+command per subtitle file. No PHP knowledge, no composer.
+
+### Install the PHAR
 
 A self-contained PHAR is attached to every [GitHub release](https://github.com/iceman1010/deepl-srt-translator/releases)
-(built automatically when `VERSION` changes and tests pass). No composer,
-no checkout — just PHP >= 8.1 with the phar, mbstring and json extensions:
+(scroll down on the release page to the collapsed **Assets** section — the
+green *Code* button only offers source code). You need PHP ≥ 8.1 on your
+machine (`php -v` to check) with the phar, mbstring and json extensions —
+the extensions every normal PHP installation has:
 
 ```bash
 curl -LO https://github.com/iceman1010/deepl-srt-translator/releases/latest/download/deepl-srt-translator.phar
 chmod +x deepl-srt-translator.phar
 mv deepl-srt-translator.phar ~/.local/bin/deepl-srt-translate   # or /usr/local/bin
 deepl-srt-translate version
-
-# later, self-update to the latest release (or a specific one):
-deepl-srt-translate --update
-deepl-srt-translate --update=1.2.3
 ```
 
-The PHAR keeps its state in the working directory: `.env` is picked up from
-the CWD first, and the probe cache / usage journal are written to
-`$PWD/var/` (override with `--probe-targets`/`--usage-log` or the
-`DEEPL_PROBE_CACHE`/`DEEPL_USAGE_LOG` env vars as usual).
+Make sure `~/.local/bin` is in your `$PATH` (add
+`export PATH="$HOME/.local/bin:$PATH"` to your `~/.bashrc` if needed).
 
-### Development checkout
+### Get a DeepL API key
+
+1. Create a key at [deepl.com/pro-api](https://www.deepl.com/pro-api) — the
+   **free plan** gives you 500,000 characters per month, which is a lot of
+   subtitles.
+2. Put the key in a file named `.env` in the directory you run the tool
+   from (or in your home directory):
+
+   ```bash
+   echo 'DEEPL_API_KEY=your-key-here' > .env
+   ```
+
+Keys ending in `:fx` are free-plan keys and are routed to the free API host
+automatically. Keep the `.env` file private — it is your billing identity.
+
+### Translate your first file
 
 ```bash
-composer install
+deepl-srt-translate translate movie.srt movie.de.srt --target-lang=de
 ```
 
-Create your key file (never commit it — `.env` is git-ignored):
+That's it. `movie.de.srt` is written next to the input with the **exact
+same cue timings** — only the text is translated. A successful run prints:
+
+```
+Translated 8/8 captions -> out.srt
+  mode: joined (separator "###")
+  requests: 2 in 1 batch(es), fallbacks: 0
+  billed characters: 449 (source characters: 233)
+  identical after retry: 0, empty cues dropped: 0, elapsed: 0.0s
+  detected source language(s): EN
+```
+
+Real-file scale for orientation: a typical 800-caption movie file bills
+30–60 K characters.
+
+What the lines mean:
+
+- `mode` — `joined` batches many captions per request (cheapest); `multi`
+  sends them individually (fallback for hostile content). Both preserve 1:1
+  cue mapping.
+- `billed characters` — what DeepL charges you for this file (source-side
+  count, Unicode code points). For a rough budget: an 800-caption movie
+  file typically bills 40–60 K characters.
+- `fallbacks` — how many batches had to be re-translated in smaller pieces.
+  `0` is the normal case; a handful is fine and already priced into the
+  billed count.
+- `detected source language(s)` — DeepL auto-detected the input language.
+  Pass `--source-lang=en` to skip detection if you know it.
+
+Useful variations:
 
 ```bash
-cp .env.example .env
-# edit .env: DEEPL_API_KEY=...
+deepl-srt-translate translate in.vtt out.srt --target-lang=en-US   # VTT in, SRT out
+deepl-srt-translate translate in.srt out.srt --target-lang=de --source-lang=en
+deepl-srt-translate translate in.srt out.srt --target-lang=pt-BR --formality=less
+deepl-srt-translate translate in.srt out.de.srt --target-lang=de --dry-run   # cost estimate only: no API calls, no output file
+deepl-srt-translate translate in.srt out.srt --target-lang=de --json        # machine-readable summary
 ```
 
-Keys ending in `:fx` are routed to `api-free.deepl.com` automatically; all
-others to `api.deepl.com`. Real environment variables win over `.env`.
+On Windows, run it as `php deepl-srt-translate.phar translate ...` instead
+of the bare name.
 
-## Usage
+### Commands
 
 ```bash
-bin/deepl-srt-translate translate input.srt output.srt --target-lang=de
-bin/deepl-srt-translate probe            # find a separator that survives
-bin/deepl-srt-translate usage            # billing-period consumption + journal
-bin/deepl-srt-translate languages        # live language list
+deepl-srt-translate translate input.srt output.de.srt --target-lang=de   # the main thing
+deepl-srt-translate usage          # your spend: DeepL account counter + journaled last 7 days
+deepl-srt-translate languages      # languages DeepL currently supports
+deepl-srt-translate probe          # optional: verify separators ahead of a big job
+deepl-srt-translate version        # print the version (same as --version)
+deepl-srt-translate help           # full reference
 ```
 
-Recommended first step after setup: run `probe` once. It costs a few small
-requests, verifies each separator candidate against your target languages
-(English → `DE,FR,NL,SL` by default) and caches the result per API key in
-`var/probe-cache.json`. Translations then probe lazily for their own target
-language if no cached result matches. Cache entries expire after **30 days**
-and are stamped with the acceptance-rule version — DeepL's separator
-handling is known to change server-side over time (separators stable for
-years have broken), so results are re-verified rather than trusted forever.
+`--version` (`-v`) and `--update` (`-u`) also work without a command:
+`deepl-srt-translate --version`, `deepl-srt-translate --update=1.2.3`.
 
-Common options (see `deepl-srt-translate help` for all):
+### Short flags
 
-| Option | Meaning |
+The everyday options have one-letter aliases — exactly equivalent to their
+long forms, in both `=` and space form:
+
+| Alias | Long form | | Alias | Long form |
+|---|---|---|---|---|
+| `-t de` / `-t=de` | `--target-lang` | | `-d` | `--dry-run` |
+| `-s en` | `--source-lang` | | `-j` | `--json` |
+| `-f less` | `--formality` | | `-q` | `--quiet` |
+| `-o srt` | `--output-format` | | `-v` | `--version` |
+| `-g <id>` | `--glossary-id` | | `-u` / `-u=1.2.3` | `--update` |
+| `-e path/.env` | `--env-file` | | `-h` | `--help` |
+
+Example: `deepl-srt-translate translate in.srt out.de.srt -t de -f less`
+is the same as `... --target-lang=de --formality=less`. The advanced
+batching/probe flags below are long-only.
+
+### Parameter overview
+
+Everyday flags — the ones worth knowing:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--target-lang=<lang>` | *(required)* | target language: `de`, `en-US`, `pt-BR`, … (`en` → `EN-GB`, `pt` → `PT-BR` by default) |
+| `--source-lang=<lang>\|auto` | `auto` | input language; `auto` lets DeepL detect. Languages DeepL cannot accept as source (e.g. Serbian) warn and fall back to auto |
+| `--formality=more\|less` | DeepL default | tone, where the target language supports it |
+| `--output-format=srt\|vtt` | output file's extension | force the container format |
+| `--dry-run` | off | plan the file and print the character cost — no API call, no output written |
+| `--json` / `--quiet` | off | machine-readable summary / no summary |
+| `--env-file=<path>` | `./.env` | where your key file lives |
+
+Quality & content flags — the defaults are right for almost everything:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--retry-identical=0\|1` | `1` | retry captions DeepL returned unchanged (the passthrough symptom) |
+| `--retry-script-anomaly=0\|1` | `1` | retry captions with wrong-alphabet contamination (e.g. Cyrillic surfacing in Dutch) |
+| `--glossary-id=<id>` | none | apply a DeepL glossary |
+| `--tag-handling=html\|xml` | off | DeepL tag protection (rarely useful — markup is already stripped on load) |
+
+Batching & cost flags — tuned from live measurements; leave the defaults
+unless you have a specific reason:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--mode=joined\|multi` | `joined` | `joined` = cheapest (many captions per request); `multi` = per-caption fallback |
+| `--separator="<char>"` | probed | force a caption-boundary separator instead of probing |
+| `--no-probe` / `--force-probe` | — | skip / redo the separator verification |
+| `--probe-targets=DE,FR,NL,SL` | `DE,FR,NL,SL` | languages the separator is verified against |
+| `--context-chars=1200` | `1200` | neighboring captions sent along as context (not billed) |
+| `--max-chars-per-chunk=4000` | `4000` | characters per joined batch (halves automatically on failures) |
+| `--max-cues-per-chunk=80` | `80` | captions per joined batch |
+| `--max-texts-per-request=50` | `50` | DeepL's hard limit per `text[]` request |
+| `--max-payload-bytes=98304` | 96 KiB | request size budget (DeepL allows 128 KiB) |
+
+Network & accounting:
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--timeout=30` / `--max-retries=5` | 30 / 5 | per-request timeout and retry budget (429/5xx retried automatically with backoff) |
+| `--host=<url>` | DeepL hosts | API host override (proxy or testing) |
+| `--api-key=<key>` | `.env` / environment | key on the command line instead of a file |
+| `--usage-log=<path>` / `--no-usage-log` | `var/usage-log.jsonl` | relocate / disable the spend journal |
+
+All of these have `DEEPL_*` environment-variable equivalents
+(`DEEPL_API_KEY`, `DEEPL_HOST`, `DEEPL_USAGE_LOG`, `DEEPL_PROBE_CACHE`,
+`DEEPL_TIMEOUT`, `DEEPL_MAX_RETRIES`, `DEEPL_TARGET_VARIANT_EN`,
+`DEEPL_TARGET_VARIANT_PT`) — see `deepl-srt-translate help`.
+
+### Reading warnings
+
+Lines starting with `warning:` are informational — the tool already
+compensated or wants you to check something. Typical examples:
+
+```
+  warning: separator probe selected ### (verified against DE,FR,NL,SL)
+  warning: batch #3: separator split mismatch - reducing joined batches to 2000 chars/40 cues for the rest of the file
+  warning: 705 caption(s) contain scripts unexpected for JA - retrying them context-free
+```
+
+- The `probe` line tells you which separator DeepL verified for your
+  target language (runs automatically on first use per language, then is
+  cached for 30 days — costs a few cents' worth of small requests once).
+- `reducing joined batches ...` / `... in multi mode` — the engine ate a
+  separator on this content; the tool shrank the batches and continued.
+  The output stays complete; only the cost ticks up slightly.
+- `came back identical to the source` / `contain scripts unexpected for`
+  — the tool detected DeepL passthrough or language contamination and
+  re-tried those captions automatically. A follow-up warning like
+  `still identical after retry (possible passthrough - inspect the
+  output)` is the one worth checking in the output file; problems are
+  never silent.
+
+After translating, spot-check the output file — or run it through your
+usual subtitle QA. Timing fidelity is structural (the tool never touches
+timings), so anything to check is text, not sync.
+
+### Keeping an eye on cost
+
+```bash
+deepl-srt-translate usage            # DeepL account counter + your last 7 days
+deepl-srt-translate usage --json     # machine-readable, full per-day list
+```
+
+Every billed request is journaled to `var/usage-log.jsonl` next to where
+you run the tool (one JSON line: timestamp, characters, language pair) —
+so if a bill ever surprises you, you have the per-request accounting.
+`--dry-run` plans a file and prints the character count without calling
+the API at all — use it before big jobs. Disable journaling with
+`--no-usage-log`, relocate it with `--usage-log=<path>`.
+
+### Updating
+
+```bash
+deepl-srt-translate --update          # to the latest release
+deepl-srt-translate --update=1.2.3    # to a specific version
+```
+
+## For developers
+
+### Install
+
+```bash
+composer require ai-opensubtitles/deepl-srt-translator
+```
+
+Or work from a checkout:
+
+```bash
+git clone https://github.com/iceman1010/deepl-srt-translator.git
+cd deepl-srt-translator && composer install
+cp .env.example .env   # DEEPL_API_KEY=...
+```
+
+Real environment variables win over `.env`. The PHAR release is this exact
+library with the CLI wrapped around it — nothing in the PHAR is not in the
+library.
+
+### Quickstart
+
+```php
+use DeeplSrtTranslator\CaptionTranslator;
+use DeeplSrtTranslator\DeeplClient;
+use DeeplSrtTranslator\SeparatorProber;
+
+$client = new DeeplClient(getenv('DEEPL_API_KEY'));   // host auto-detected (":fx" -> free API)
+$translator = new CaptionTranslator(
+    $client,
+    new SeparatorProber($client, __DIR__ . '/var/probe-cache.json'),
+);
+
+try {
+    $result = $translator->translateFile('in.srt', 'out.srt', 'DE', 'EN', [
+        'formality' => 'less',
+    ]);
+} catch (\DeeplSrtTranslator\SubtitleParseException $e) {
+    // malformed input file - $e->getMessage() says where
+} catch (\DeeplSrtTranslator\DeeplQuotaExceededException $e) {
+    // DeepL account exhausted (HTTP 456) - never retried, surfaces immediately
+} catch (\DeeplSrtTranslator\DeeplException $e) {
+    // API failure after internal retries - $e->getMessage() carries DeepL's X-Trace-ID
+}
+
+printf(
+    "%d/%d cues, %d billed chars, mode %s%s\n",
+    $result->cues_translated,
+    $result->cues_total,
+    $result->billed_characters,
+    $result->mode,
+    $result->separator !== null ? " ({$result->separator})" : '',
+);
+
+foreach ($result->warnings as $warning) {
+    error_log("subtitle warning: {$warning}");   // surfaced, never silent
+}
+```
+
+That's the whole integration. Batching, separator probing, recovery and
+quality gates are all inside `translateFile` — you get one call, one
+result object, and an output file whose timings are the input's timings.
+
+### The result object
+
+`$result` is a `TranslationResult`. Read properties directly
+(`$result->billed_characters`) or everything at once (`$result->toArray()`):
+
+| Property | Meaning |
 |---|---|
-| `--target-lang=de` | target language (ISO or DeepL codes; `en` → `EN-GB` default, `pt` → `PT-BR`) |
-| `--source-lang=en\|auto` | source language, `auto` = DeepL detects (default). Languages DeepL cannot accept as `source_lang` (e.g. Serbian) **warn and degrade to auto-detection** instead of failing |
-| `--mode=joined\|multi` | batching strategy (default `joined`) |
-| `--separator="¶"` | force a separator (`\n`, `\u2417`, …) instead of probing |
-| `--no-probe` / `--force-probe` | skip / redo the live separator probe |
-| `--dry-run` | plan batches and count characters, no API calls, no output |
-| `--json` / `--quiet` | machine-readable summary / no summary |
-| `--env-file=path` | explicit `.env` location (default: `./.env`) |
-| `--retry-identical=0` | disable the identical-caption retry round |
-| `--retry-script-anomaly=0` | disable the script-anomaly retry gate |
-| `--context-chars=1200` | caption context sent per request, unbilled |
-| `--max-cues-per-chunk=80` | secondary guard for one joined batch (short-cue files stay bounded even when the char budget would allow more) |
-| `--max-chars-per-chunk=4000` | character budget per joined batch — the binding limit on normal dialogue. Live-measured with the certified `###`: clean to 16 KB on the most hostile content found; 4000 keeps a 4× margin. On a failed batch the budget halves for the rest of the file (floor 500) |
-| `--output-format=srt` | force the output format (default: output extension) |
+| `mode`, `separator` | effective strategy (`joined`/`multi`; separator label or `null` in multi) |
+| `input_file`, `output_file`, `format` | what was translated where (format follows the output extension) |
+| `target_language`, `source_language` | as you declared them |
+| `detected_source_languages` | what DeepL observed (when auto-detecting) |
+| `cues_total`, `cues_translated`, `cues_dropped_empty`, `cues_identical` | cue accounting — 1:1 mapping guaranteed, empty-text cues dropped by design |
+| `requests`, `requests_fallback`, `batches` | request count, how many needed smaller-piece recovery, batch count |
+| `source_characters`, `billed_characters` | your count vs. DeepL's billed count |
+| `elapsed_seconds`, `warnings` | wall time and the full warning list (same lines the CLI prints) |
 
-Exit codes: `0` success · `1` translation/API failure · `2` usage/config
-error. API errors carry DeepL's `X-Trace-ID` for support tickets; HTTP 456
-(quota exhausted) aborts immediately and is never retried; 429/529/5xx and
-transport errors are retried with exponential backoff + jitter, honoring
-`Retry-After`.
+### Error handling
 
-## Usage accounting
+- `SubtitleParseException` — input file unreadable/malformed.
+- `DeeplQuotaExceededException` — HTTP 456, account exhausted. Aborts
+  immediately, never retried.
+- `DeeplException` (base) — everything else after the client's internal
+  retries: 429/529/5xx and transport errors are retried with exponential
+  backoff + jitter honoring `Retry-After` (`timeout`/`max_retries`
+  client options tune this). Messages carry DeepL's `X-Trace-ID` for
+  support tickets.
+- Per-file quality issues (passthrough, script anomalies, separator
+  losses) are **not** exceptions — they are compensated automatically and
+  reported in `warnings`.
 
-Every billed request appends one JSON line to `var/usage-log.jsonl`
-(git-ignored) — timestamp, billed characters, language pair, text count.
-Failed and unbilled requests are never journaled. Check it any time:
+### Options
 
-```bash
-bin/deepl-srt-translate usage            # account counter + last 7 days
-bin/deepl-srt-translate usage --json     # machine-readable, full day list
+`translateFile($in, $out, $target, $source, $options)` — all keys optional:
+
+| Library key | CLI flag | Meaning |
+|---|---|---|
+| `mode` | `--mode` | `joined` (default) or `multi` |
+| `separator` | `--separator` | force a separator, skip probing |
+| `no_probe` / `force_probe` | `--no-probe` / `--force-probe` | skip / redo the live separator probe |
+| `probe_targets` | `--probe-targets` | probe canary targets (default `DE,FR,NL,SL`) |
+| `context_chars` | `--context-chars` | surrounding captions sent as unbilled context (default 1200) |
+| `retry_identical` | `--retry-identical` | retry passthrough captions (default on) |
+| `retry_script_anomaly` | `--retry-script-anomaly` | retry cross-script contamination (default on) |
+| `max_chars_per_joined_chunk` | `--max-chars-per-chunk` | joined batch char budget (default 4000; halves adaptively on failure) |
+| `max_cues_per_joined_chunk` | `--max-cues-per-chunk` | joined batch cue cap (default 80) |
+| `formality` | `--formality` | `more` / `less` (where DeepL supports it) |
+| `glossary_id` | `--glossary-id` | DeepL glossary id |
+| `tag_handling` | `--tag-handling` | `html` / `xml` (rarely useful — markup is stripped on load) |
+| `output_format` | `--output-format` | force output format (default: output extension) |
+| `dry_run` | `--dry-run` | plan + count only, no API calls |
+
+### Usage journal (for your own billing)
+
+Every billed request appends one JSON line
+(`{ts, billed_characters, target, source, texts}`) when the client has a
+journal configured — the CLI does this by default; the library opts in:
+
+```php
+$client = new DeeplClient($key, null, ['usage_log' => __DIR__ . '/var/usage-log.jsonl']);
 ```
 
-Disable with `--no-usage-log`, relocate with `--usage-log=<path>` (or
-`DEEPL_USAGE_LOG`). Library users opt in via the client:
-`new DeeplClient($key, null, ['usage_log' => __DIR__ . '/var/usage-log.jsonl'])`.
+Failed and unbilled requests are never journaled. Summarize it for
+reporting or billing your users:
+
+```php
+use DeeplSrtTranslator\UsageJournal;
+
+$summary = UsageJournal::summarize(__DIR__ . '/var/usage-log.jsonl', since: new \DateTimeImmutable('monday this week'));
+$summary['total'];    // ['requests' => int, 'characters' => int]
+$summary['days'];     // ['2026-12-05' => ['requests' => int, 'characters' => int], ...]
+```
 
 ## Limits and batching (researched, not assumed)
 
@@ -229,28 +490,10 @@ legacy parser's quirks (whitespace cues) are counted in
 `cues_dropped_empty`. The test suite runs twice: against the root 1.x tree
 and against a pinned 0.3.10 fixture (see below).
 
-## Library use
-
-```php
-use DeeplSrtTranslator\CaptionTranslator;
-use DeeplSrtTranslator\DeeplClient;
-use DeeplSrtTranslator\SeparatorProber;
-
-$client = new DeeplClient(getenv('DEEPL_API_KEY')); // host auto-detected
-$translator = new CaptionTranslator($client, new SeparatorProber($client, __DIR__ . '/var/probe-cache.json'));
-
-$result = $translator->translateFile('in.srt', 'out.srt', 'DE', 'EN', [
-    // 'separator' => '¶',      // force instead of probing
-    // 'mode' => 'multi',
-]);
-
-$result->toArray(); // ['cues_translated' => ..., 'billed_characters' => ..., 'warnings' => [...]]
-```
-
 ## Testing
 
 ```bash
-composer test          # unit + http + integration (93 tests)
+composer test          # unit + http + integration
 composer test-legacy   # same pipeline against mantas-done/subtitles 0.3.10
 ```
 
