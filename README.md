@@ -177,7 +177,7 @@ of the bare name.
 
 ```bash
 deepl-srt-translate translate input.srt output.de.srt --target-lang=de   # the main thing
-deepl-srt-translate usage          # your spend: DeepL account counter + journaled last 7 days
+deepl-srt-translate usage          # your spend: DeepL account counter (+ journal summary if enabled)
 deepl-srt-translate languages      # languages DeepL currently supports
 deepl-srt-translate probe          # optional: verify separators ahead of a big job
 deepl-srt-translate version        # print the version (same as --version)
@@ -250,7 +250,7 @@ Network & accounting:
 | `--timeout=30` / `--max-retries=5` | 30 / 5 | per-request timeout and retry budget (429/5xx retried automatically with backoff) |
 | `--host=<url>` | DeepL hosts | API host override (proxy or testing) |
 | `--api-key=<key>` | `.env` / environment | key on the command line instead of a file |
-| `--usage-log=<path>` / `--no-usage-log` | `var/usage-log.jsonl` | relocate / disable the spend journal |
+| `--usage-log=<path>` / `--no-usage-log` | off | enable/relocate the per-request spend journal (flag wins over the `DEEPL_USAGE_LOG` env var) |
 
 All of these have `DEEPL_*` environment-variable equivalents
 (`DEEPL_API_KEY`, `DEEPL_HOST`, `DEEPL_USAGE_LOG`, `DEEPL_PROBE_CACHE`,
@@ -285,19 +285,78 @@ After translating, spot-check the output file — or run it through your
 usual subtitle QA. Timing fidelity is structural (the tool never touches
 timings), so anything to check is text, not sync.
 
+### JSON output (`--json`)
+
+For scripts, pipelines and service integrations: `--json` replaces the
+human summary with a machine-readable envelope on stdout. Everything the
+text summary says is in there, plus the full warning list:
+
+```json
+{
+    "ok": true,
+    "result": {
+        "mode": "joined",
+        "separator": "\"###\"",
+        "input_file": "movie.srt",
+        "output_file": "movie.de.srt",
+        "format": "srt",
+        "target_language": "DE",
+        "source_language": null,
+        "detected_source_languages": ["EN"],
+        "cues_total": 8,
+        "cues_translated": 8,
+        "cues_dropped_empty": 0,
+        "cues_identical": 0,
+        "requests": 2,
+        "requests_fallback": 0,
+        "batches": 1,
+        "source_characters": 233,
+        "billed_characters": 449,
+        "elapsed_seconds": 0.015,
+        "warnings": [
+            "separator probe selected \"###\" (verified against DE)",
+            "6 caption(s) came back identical to the source - retrying them once"
+        ],
+        "dry_run": false
+    }
+}
+```
+
+How to consume it:
+
+- `ok` — success flag; exit code is `0` exactly when `ok` is `true`. On
+  failure the CLI exits non-zero and prints a plain-text error instead.
+- `result.billed_characters` — the number to bill or budget against.
+- `result.warnings` — the same lines the text summary shows; empty array
+  on a clean run.
+- `result` has the same fields as the library's result object
+  (see [The result object](#the-result-object)) — the CLI is a thin
+  wrapper around the library, so both integration styles give identical
+  data.
+- Works with `--dry-run` (cost estimate without side effects) — handy for
+  pre-flight checks in automation.
+
 ### Keeping an eye on cost
 
 ```bash
-deepl-srt-translate usage            # DeepL account counter + your last 7 days
+deepl-srt-translate usage            # DeepL account counter
 deepl-srt-translate usage --json     # machine-readable, full per-day list
 ```
 
-Every billed request is journaled to `var/usage-log.jsonl` next to where
-you run the tool (one JSON line: timestamp, characters, language pair) —
-so if a bill ever surprises you, you have the per-request accounting.
-`--dry-run` plans a file and prints the character count without calling
-the API at all — use it before big jobs. Disable journaling with
-`--no-usage-log`, relocate it with `--usage-log=<path>`.
+By default the CLI writes nothing to disk. If you want per-request
+accounting — so a surprising bill can be traced back to individual
+requests — point it at a journal file (one JSON line per billed request:
+timestamp, characters, language pair):
+
+```bash
+deepl-srt-translate translate in.srt out.de.srt -t de --usage-log=var/usage-log.jsonl
+deepl-srt-translate usage            # now also summarizes the journal
+```
+
+`--usage-log=<path>` enables the journal (or set `DEEPL_USAGE_LOG` in the
+environment); `--no-usage-log` turns it off again. `--dry-run` plans a
+file and prints the character count without calling the API at all —
+use it before big jobs.
 
 ### Updating
 
@@ -424,7 +483,8 @@ result object, and an output file whose timings are the input's timings.
 
 Every billed request appends one JSON line
 (`{ts, billed_characters, target, source, texts}`) when the client has a
-journal configured — the CLI does this by default; the library opts in:
+journal configured — opt-in on both sides: pass `--usage-log=<path>` on
+the CLI, or the `usage_log` client option in the library:
 
 ```php
 $client = new DeeplClient($key, null, ['usage_log' => __DIR__ . '/var/usage-log.jsonl']);

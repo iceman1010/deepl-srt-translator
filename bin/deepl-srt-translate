@@ -210,9 +210,9 @@ Translate options:
   --max-payload-bytes=98304
   --timeout=30            per-request HTTP timeout in seconds
   --max-retries=5         retries for 429/5xx/transport errors
-  --usage-log=<path>      JSONL journal of billed requests (default:
-                          <project>/var/usage-log.jsonl; see `usage`)
-  --no-usage-log          disable the usage journal
+  --usage-log=<path>      JSONL journal of billed requests (off by default;
+                          enable with this or DEEPL_USAGE_LOG; see `usage`)
+  --no-usage-log          disable the usage journal (overrides DEEPL_USAGE_LOG)
   --dry-run               plan batches and count characters without API calls
   --env-file=/path/.env   explicit .env location (default: ./.env next to the project)
   --json                  machine-readable summary on stdout
@@ -222,7 +222,7 @@ Environment (.env, see .env.example):
   DEEPL_API_KEY           auth key (required; ":fx" keys use the free host)
   DEEPL_HOST              optional host override (or full URL, e.g. for proxies)
   DEEPL_PROBE_CACHE       optional probe-cache path (default <project>/var/probe-cache.json)
-  DEEPL_USAGE_LOG         optional usage-journal path (default <project>/var/usage-log.jsonl)
+  DEEPL_USAGE_LOG         optional usage-journal path (journaling is off unless set)
   DEEPL_TIMEOUT, DEEPL_MAX_RETRIES
   DEEPL_TARGET_VARIANT_EN (EN-GB|EN-US), DEEPL_TARGET_VARIANT_PT (PT-BR|PT-PT)
 
@@ -254,14 +254,15 @@ function build_client(array $options, bool $requireKey): DeeplClient
         'max_retries' => (int) (cfg($options, 'max-retries', 'DEEPL_MAX_RETRIES', '5') ?? 5),
     ];
 
-    // billed-request accounting: every successful translate call appends one
-    // JSON line to this journal (`usage` command and the dev tools read it)
+    // billed-request accounting is opt-in: pass --usage-log=<path> (or set
+    // DEEPL_USAGE_LOG) and every successful translate call appends one JSON
+    // line to that journal (the `usage` command summarizes it); without it
+    // nothing is written to disk. --no-usage-log wins over the environment.
     if (empty($options['no-usage-log'])) {
-        // $projectVarDir is not in scope here (function) - recompute; inside
-        // the PHAR the archive is read-only, so state lives in the CWD
-        $defaultVarDir = \Phar::running(false) !== '' ? getcwd() : dirname(__DIR__);
-        $clientOptions['usage_log'] = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
-            ?? $defaultVarDir . '/var/usage-log.jsonl');
+        $journal = cfg($options, 'usage-log', 'DEEPL_USAGE_LOG');
+        if (is_string($journal) && $journal !== '') {
+            $clientOptions['usage_log'] = $journal;
+        }
     }
 
     return new DeeplClient($key ?? 'unused-dry-run-key', cfg($options, 'host', 'DEEPL_HOST'), $clientOptions);
@@ -522,9 +523,10 @@ switch ($command) {
         }
         $count = $usage['character_count'] ?? '?';
         $limit = $usage['character_limit'] ?? '?';
-        $journalPath = (string) (cfg($options, 'usage-log', 'DEEPL_USAGE_LOG')
-            ?? $projectVarDir . '/usage-log.jsonl');
-        $journal = UsageJournal::summarize($journalPath);
+        $journalPath = cfg($options, 'usage-log', 'DEEPL_USAGE_LOG');
+        $journal = is_string($journalPath) && $journalPath !== ''
+            ? UsageJournal::summarize($journalPath)
+            : null;
         if ($asJson) {
             echo json_encode(['ok' => true, 'usage' => $usage, 'journal' => $journal], JSON_PRETTY_PRINT) . "\n";
         } else {
@@ -533,14 +535,18 @@ switch ($command) {
             } else {
                 echo json_encode($usage, JSON_PRETTY_PRINT) . "\n";
             }
-            printf(
-                "journaled requests: %d (billed %s chars) - journal: %s\n",
-                $journal['total']['requests'],
-                number_format($journal['total']['characters']),
-                $journalPath,
-            );
-            foreach (array_slice($journal['days'], -7) as $day => $stats) {
-                printf("  %s  %4d requests  %s chars\n", $day, $stats['requests'], number_format($stats['characters']));
+            if ($journal === null) {
+                echo "usage journal: off - pass --usage-log=<path> (or set DEEPL_USAGE_LOG) to keep per-request accounting\n";
+            } else {
+                printf(
+                    "journaled requests: %d (billed %s chars) - journal: %s\n",
+                    $journal['total']['requests'],
+                    number_format($journal['total']['characters']),
+                    $journalPath,
+                );
+                foreach (array_slice($journal['days'], -7) as $day => $stats) {
+                    printf("  %s  %4d requests  %s chars\n", $day, $stats['requests'], number_format($stats['characters']));
+                }
             }
         }
         exit(EXIT_OK);

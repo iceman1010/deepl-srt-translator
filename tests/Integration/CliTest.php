@@ -56,11 +56,13 @@ final class CliTest extends TestCase
      * @param list<string> $args
      * @return array{exit: int, stdout: string, stderr: string}
      */
-    private function runCli(array $args): array
+    private function runCli(array $args, bool $journal = true): array
     {
+        // DEEPL_USAGE_LOG is the opt-in trigger for the journal - pass it
+        // explicitly to exercise journaling (the CLI default is off)
         $command = 'env -u DEEPL_API_KEY -u DEEPL_HOST'
             . ' DEEPL_PROBE_CACHE=' . escapeshellarg($this->probeCache)
-            . ' DEEPL_USAGE_LOG=' . escapeshellarg($this->usageLog)
+            . ($journal ? ' DEEPL_USAGE_LOG=' . escapeshellarg($this->usageLog) : '')
             . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($this->bin);
         foreach ($args as $arg) {
             $command .= ' ' . escapeshellarg($arg);
@@ -284,6 +286,30 @@ final class CliTest extends TestCase
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertFileExists($output);
         self::assertFileExists($this->probeCache);
+        unlink($output);
+    }
+
+    public function testTranslateDoesNotJournalByDefault(): void
+    {
+        // neither --usage-log nor DEEPL_USAGE_LOG given: no journal file may
+        // be created anywhere (scratch or the project's real var/ dir)
+        $projectJournal = dirname(__DIR__, 2) . '/var/usage-log.jsonl';
+        $journalSize = is_file($projectJournal) ? filesize($projectJournal) : null;
+        $output = $this->tempOutput();
+
+        $result = $this->runCli([
+            'translate', $this->fixture('basic.srt'), $output,
+            '--target-lang=de',
+            '--separator=¶',
+            '--api-key=mock-key',
+            '--host=' . MockServer::url(),
+            '--env-file=' . $this->scratch('no.env'),
+        ], journal: false);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertFileDoesNotExist($this->usageLog);
+        clearstatcache(true, $projectJournal);
+        self::assertSame($journalSize, is_file($projectJournal) ? filesize($projectJournal) : null);
         unlink($output);
     }
 
