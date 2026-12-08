@@ -171,10 +171,13 @@ deepl-srt-translate - translate subtitle files via the DeepL text API
 Usage:
   deepl-srt-translate translate <input.srt|input.vtt> <output> --target-lang=<lang> [options]
   deepl-srt-translate probe    [--targets=DE,FR,NL,SL] [--force]
-  deepl-srt-translate usage
+  deepl-srt-translate usage [--account]
   deepl-srt-translate languages
   deepl-srt-translate version
   deepl-srt-translate help
+
+  --account               with `usage`: print only the raw DeepL account-usage
+                          response (the /v2/usage endpoint), nothing else
 
   --update[=1.2.3]        PHAR only: self-update to the latest (or given)
                           GitHub release of this tool
@@ -358,7 +361,7 @@ if (isset($options['update'])) {
 }
 
 if ($command === 'version' || !empty($options['version'])) {
-    echo 'deepl-srt-translate v' . SelfUpdater::version() . "\n";
+    echo SelfUpdater::version() . "\n";
     exit(EXIT_OK);
 }
 
@@ -520,6 +523,12 @@ switch ($command) {
             $usage = $client->usage();
         } catch (DeeplException $e) {
             fail('usage query failed: ' . $e->getMessage(), EXIT_FAILURE, $asJson);
+        }
+        if (!empty($options['account'])) {
+            // only the raw DeepL account-usage response (/v2/usage) -
+            // no journal summary, no decoration
+            echo json_encode($usage, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE) . "\n";
+            exit(EXIT_OK);
         }
         $count = $usage['character_count'] ?? '?';
         $limit = $usage['character_limit'] ?? '?';

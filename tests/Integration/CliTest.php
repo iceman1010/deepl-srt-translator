@@ -239,6 +239,18 @@ final class CliTest extends TestCase
         self::assertSame(1234, $json['usage']['character_count']);
     }
 
+    public function testUsageAccountPrintsRawEndpointResponse(): void
+    {
+        $result = $this->runCli(['usage', '--account', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        // exactly the /v2/usage response, nothing else - no envelope, no
+        // journal summary, no human-readable decoration
+        $decoded = json_decode($result['stdout'], true);
+        self::assertIsArray($decoded);
+        self::assertSame(['character_count' => 1234, 'character_limit' => 500000], $decoded);
+    }
+
     public function testLanguagesCommand(): void
     {
         $result = $this->runCli(['languages', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
@@ -381,7 +393,9 @@ final class CliTest extends TestCase
         $result = $this->runCli(['-v']);
 
         self::assertSame(0, $result['exit']);
-        self::assertStringContainsString('deepl-srt-translate v', $result['stdout']);
+        // bare version number only, no name and no "v" prefix - so scripts
+        // can compare it directly against release tags
+        self::assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', $result['stdout']);
     }
 
     public function testUnknownCommandIsAUsageError(): void

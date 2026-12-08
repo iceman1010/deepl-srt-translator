@@ -178,6 +178,7 @@ of the bare name.
 ```bash
 deepl-srt-translate translate input.srt output.de.srt --target-lang=de   # the main thing
 deepl-srt-translate usage          # your spend: DeepL account counter (+ journal summary if enabled)
+deepl-srt-translate usage --account  # only the raw DeepL account usage (JSON)
 deepl-srt-translate languages      # languages DeepL currently supports
 deepl-srt-translate probe          # optional: verify separators ahead of a big job
 deepl-srt-translate version        # print the version (same as --version)
@@ -251,6 +252,7 @@ Network & accounting:
 | `--host=<url>` | DeepL hosts | API host override (proxy or testing) |
 | `--api-key=<key>` | `.env` / environment | key on the command line instead of a file |
 | `--usage-log=<path>` / `--no-usage-log` | off | enable/relocate the per-request spend journal (flag wins over the `DEEPL_USAGE_LOG` env var) |
+| `--account` | - | with `usage`: print only the raw DeepL account-usage response (`/v2/usage`) |
 
 All of these have `DEEPL_*` environment-variable equivalents
 (`DEEPL_API_KEY`, `DEEPL_HOST`, `DEEPL_USAGE_LOG`, `DEEPL_PROBE_CACHE`,
@@ -339,8 +341,19 @@ How to consume it:
 ### Keeping an eye on cost
 
 ```bash
-deepl-srt-translate usage            # DeepL account counter
-deepl-srt-translate usage --json     # machine-readable, full per-day list
+deepl-srt-translate usage            # DeepL account counter + journal summary if enabled
+deepl-srt-translate usage --account  # only the raw DeepL account-usage response
+deepl-srt-translate usage --json     # machine-readable envelope (account counter + journal)
+```
+
+`--account` prints exactly the response of DeepL's account-usage
+endpoint (`GET /v2/usage`) — pretty-printed JSON, nothing else:
+
+```json
+{
+    "character_count": 1234,
+    "character_limit": 500000
+}
 ```
 
 By default the CLI writes nothing to disk. If you want per-request
@@ -478,6 +491,20 @@ result object, and an output file whose timings are the input's timings.
 | `tag_handling` | `--tag-handling` | `html` / `xml` (rarely useful — markup is stripped on load) |
 | `output_format` | `--output-format` | force output format (default: output extension) |
 | `dry_run` | `--dry-run` | plan + count only, no API calls |
+
+### Account usage
+
+`DeeplClient::usage()` calls DeepL's `GET /v2/usage` endpoint and returns
+the response as a plain array — exactly the fields the endpoint sent:
+
+```php
+$usage = $client->usage();
+$usage['character_count'];   // characters used this billing period
+$usage['character_limit'];   // your plan's character limit
+```
+
+The CLI exposes the same data: `deepl-srt-translate usage --account`
+prints the raw response (pretty-printed JSON) and nothing else.
 
 ### Usage journal (for your own billing)
 
