@@ -237,11 +237,14 @@ $in  = sys_get_temp_dir() . '/demo.srt';
 $out = sys_get_temp_dir() . '/demo.de.srt';
 file_put_contents($in, "1\n00:00:01,000 --> 00:00:03,500\nWhere are the keys?\n\n2\n00:00:03,600 --> 00:00:05,000\nSee you tomorrow.\n");
 
+$targetLang = 'DE';   // translate into German
+$sourceLang = null;   // null = DeepL detects the input language automatically
+
 // with a free-plan key (ending in ":fx") the free-API host is picked automatically
 $translator = new CaptionTranslator(new DeeplClient(getenv('DEEPL_API_KEY')));
 
 try {
-    $result = $translator->translateFile($in, $out, 'DE', null, [
+    $result = $translator->translateFile($in, $out, $targetLang, $sourceLang, [
         'formality' => 'less',
     ]);
 } catch (\DeeplSrtTranslator\SubtitleParseException $e) {
@@ -258,7 +261,7 @@ printf("%d/%d cues, %d billed chars\n", $result->cues_translated, $result->cues_
 // prefer the content as a string instead of a file on disk? translateToString()
 // takes everything except the output path; the last argument receives the same
 // result object as translateFile():
-$content = $translator->translateToString($in, 'DE', null, [], $result);
+$content = $translator->translateToString($in, $targetLang, $sourceLang, [], $result);
 ```
 
 That's the whole integration — batching, recovery and quality gates all
@@ -267,9 +270,9 @@ happen inside `translateFile()`.
 ### Get the result as a string (no output file)
 
 ```php
-// using the demo file from the example above; $result receives the same
-// stats and warnings as translateFile():
-$content = $translator->translateToString($in, 'DE', null, [], $result);
+// using the demo file and languages from the example above; $result receives
+// the same stats and warnings as translateFile():
+$content = $translator->translateToString($in, $targetLang, $sourceLang, [], $result);
 // $content is the complete translated subtitle file (same format as the
 // input, timings untouched) - serve it, store it, transform it
 ```
