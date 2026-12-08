@@ -55,20 +55,25 @@ automatically. Keep the `.env` file private — it is your billing identity.
 
 ### 3. Translate a file
 
+Any SRT or VTT file works. If you don't have one handy, create a tiny
+test file:
+
 ```bash
-deepl-srt-translate translate movie.srt movie.de.srt --target-lang=de
+printf '1\n00:00:01,000 --> 00:00:03,500\nWhere are the keys?\n\n2\n00:00:03,600 --> 00:00:05,000\nSee you tomorrow.\n' > test.srt
+deepl-srt-translate translate test.srt test.de.srt --target-lang=de
 ```
 
-That's it — `movie.de.srt` has the same cues and timings as `movie.srt`,
-only the text is German. A successful run prints:
+That's it — `test.de.srt` has the same cues and timings as `test.srt`,
+only the text is German. A successful run prints (real run):
 
 ```
-Translated 8/8 captions -> out.srt
+Translated 2/2 captions -> test.de.srt
   mode: joined (separator "###")
-  requests: 2 in 1 batch(es), fallbacks: 0
-  billed characters: 449 (source characters: 233)
-  identical after retry: 0, empty cues dropped: 0, elapsed: 0.0s
+  requests: 1 in 1 batch(es), fallbacks: 0
+  billed characters: 39 (source characters: 36)
+  identical after retry: 0, empty cues dropped: 0, elapsed: 0.4s
   detected source language(s): EN
+  warning: separator probe selected "###" (verified against DE)
 ```
 
 What the lines mean:
@@ -82,6 +87,8 @@ What the lines mean:
   `0` is normal; a handful is fine and already included in the billed count.
 - `detected source language(s)` — DeepL detected the input language.
   Pass `--source-lang=en` if you know it.
+- Lines starting with `warning:` are informational — the tool compensated
+  automatically (see [Warnings](#warnings)).
 
 Handy variations:
 
@@ -137,30 +144,36 @@ each with a `DEEPL_*` environment-variable equivalent.
     "result": {
         "mode": "joined",
         "separator": "\"###\"",
-        "input_file": "movie.srt",
-        "output_file": "movie.de.srt",
+        "input_file": "test.srt",
+        "output_file": "test.de.srt",
         "format": "srt",
         "target_language": "DE",
         "source_language": null,
-        "detected_source_languages": ["EN"],
-        "cues_total": 8,
-        "cues_translated": 8,
+        "detected_source_languages": [
+            "EN"
+        ],
+        "cues_total": 2,
+        "cues_translated": 2,
         "cues_dropped_empty": 0,
         "cues_identical": 0,
-        "requests": 2,
+        "requests": 1,
         "requests_fallback": 0,
         "batches": 1,
-        "source_characters": 233,
-        "billed_characters": 449,
-        "elapsed_seconds": 0.015,
-        "warnings": [],
+        "source_characters": 36,
+        "billed_characters": 39,
+        "elapsed_seconds": 0.287,
+        "warnings": [
+            "separator probe selected \"###\" (verified against DE)"
+        ],
         "dry_run": false
     }
 }
 ```
 
-Exit code is `0` exactly when `ok` is `true`. `warnings` is empty on a clean
-run. Works with `--dry-run` too — handy for pre-flight checks in automation.
+Exit code is `0` exactly when `ok` is `true`. `warnings` lists what the
+tool compensated automatically (here: the separator was verified before
+translating) — empty on a fully clean run. Works with `--dry-run` too —
+handy for pre-flight checks in automation.
 
 ### Warnings
 
@@ -219,11 +232,16 @@ as `ai-opensubtitles/deepl-srt-translator`.
 use DeeplSrtTranslator\CaptionTranslator;
 use DeeplSrtTranslator\DeeplClient;
 
-// With a free-plan key (ending in ":fx") the free-API host is picked automatically.
+// a tiny test file so this example runs as-is - only your API key needed:
+$in  = sys_get_temp_dir() . '/demo.srt';
+$out = sys_get_temp_dir() . '/demo.de.srt';
+file_put_contents($in, "1\n00:00:01,000 --> 00:00:03,500\nWhere are the keys?\n\n2\n00:00:03,600 --> 00:00:05,000\nSee you tomorrow.\n");
+
+// with a free-plan key (ending in ":fx") the free-API host is picked automatically
 $translator = new CaptionTranslator(new DeeplClient(getenv('DEEPL_API_KEY')));
 
 try {
-    $result = $translator->translateFile('in.srt', 'out.srt', 'DE', 'EN', [
+    $result = $translator->translateFile($in, $out, 'DE', null, [
         'formality' => 'less',
     ]);
 } catch (\DeeplSrtTranslator\SubtitleParseException $e) {
@@ -235,6 +253,12 @@ try {
 }
 
 printf("%d/%d cues, %d billed chars\n", $result->cues_translated, $result->cues_total, $result->billed_characters);
+// prints: 2/2 cues, 39 billed chars
+
+// prefer the content as a string instead of a file on disk? translateToString()
+// takes everything except the output path; the last argument receives the same
+// result object as translateFile():
+$content = $translator->translateToString($in, 'DE', null, [], $result);
 ```
 
 That's the whole integration — batching, recovery and quality gates all
@@ -243,7 +267,9 @@ happen inside `translateFile()`.
 ### Get the result as a string (no output file)
 
 ```php
-$content = $translator->translateToString('in.srt', 'DE', 'EN', [], $result);
+// using the demo file from the example above; $result receives the same
+// stats and warnings as translateFile():
+$content = $translator->translateToString($in, 'DE', null, [], $result);
 // $content is the complete translated subtitle file (same format as the
 // input, timings untouched) - serve it, store it, transform it
 ```
