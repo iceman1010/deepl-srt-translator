@@ -81,11 +81,62 @@ final class CaptionTranslator
         ?string $sourceLang = null,
         array $options = [],
     ): TranslationResult {
+        [$result] = $this->translateInternal($inputPath, $outputPath, $targetLang, $sourceLang, $options);
+
+        return $result;
+    }
+
+    /**
+     * Translate a subtitle file and return the translated subtitle content
+     * as a string instead of writing an output file - same translation,
+     * same 1:1 cue mapping, just no second file on disk. The container
+     * format follows the input extension (or the 'output_format' option).
+     *
+     * The optional $result parameter receives the same TranslationResult
+     * translateFile() returns - pass a variable to get the warning list
+     * and the billed-character count:
+     *
+     *   $content = $translator->translateToString('in.srt', 'DE', 'EN', [], $result);
+     *
+     * @throws SubtitleParseException
+     * @throws DeeplException
+     */
+    public function translateToString(
+        string $inputPath,
+        string $targetLang,
+        ?string $sourceLang = null,
+        array $options = [],
+        ?TranslationResult &$result = null,
+    ): string {
+        [$result, $content] = $this->translateInternal($inputPath, null, $targetLang, $sourceLang, $options);
+
+        return $content;
+    }
+
+    /**
+     * Shared core of translateFile()/translateToString(): parse the input,
+     * translate, rebuild the cues, render the subtitle content; write it
+     * to $outputPath only when an output path is given.
+     *
+     * @param array<string, mixed> $options
+     * @return array{0: TranslationResult, 1: string} result object and rendered subtitle content
+     * @throws SubtitleParseException
+     * @throws DeeplException
+     */
+    private function translateInternal(
+        string $inputPath,
+        ?string $outputPath,
+        string $targetLang,
+        ?string $sourceLang,
+        array $options,
+    ): array {
         $bridge = new SubtitlesBridge();
         $cues = $bridge->load($inputPath);
         $inputFormat = strtolower(pathinfo($inputPath, PATHINFO_EXTENSION));
         $outputFormat = $options['output_format']
-            ?? (strtolower(pathinfo($outputPath, PATHINFO_EXTENSION)) ?: ($inputFormat !== '' ? $inputFormat : 'srt'));
+            ?? ($outputPath !== null
+                ? (strtolower(pathinfo($outputPath, PATHINFO_EXTENSION)) ?: ($inputFormat !== '' ? $inputFormat : 'srt'))
+                : ($inputFormat !== '' ? $inputFormat : 'srt'));
 
         $started = hrtime(true);
 
@@ -195,13 +246,17 @@ final class CaptionTranslator
         }
         $data['cues_translated'] = $n;
 
-        if (!$data['dry_run']) {
-            $bridge->save($outCues, $outputPath, is_string($outputFormat) ? $outputFormat : null);
+        $content = $bridge->content($outCues, is_string($outputFormat) && $outputFormat !== '' ? $outputFormat : 'srt');
+
+        if ($outputPath !== null && !$data['dry_run']) {
+            if (file_put_contents($outputPath, $content) === false) {
+                throw new SubtitleParseException("cannot write subtitle file: {$outputPath}");
+            }
         }
 
         $data['elapsed_seconds'] = round((hrtime(true) - $started) / 1e9, 3);
 
-        return new TranslationResult($data);
+        return [new TranslationResult($data), $content];
     }
 
     /**

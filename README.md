@@ -382,6 +382,9 @@ deepl-srt-translate --update=1.2.3    # to a specific version
 
 ### Install
 
+The package is on [Packagist](https://packagist.org/packages/ai-opensubtitles/deepl-srt-translator)
+as `ai-opensubtitles/deepl-srt-translator`:
+
 ```bash
 composer require ai-opensubtitles/deepl-srt-translator
 ```
@@ -405,7 +408,28 @@ use DeeplSrtTranslator\CaptionTranslator;
 use DeeplSrtTranslator\DeeplClient;
 use DeeplSrtTranslator\SeparatorProber;
 
-$client = new DeeplClient(getenv('DEEPL_API_KEY'));   // host auto-detected (":fx" -> free API)
+// The HTTP client for DeepL's REST API. With a free-plan key (ending in ":fx")
+// the free-API host is picked automatically.
+$client = new DeeplClient(getenv('DEEPL_API_KEY'));
+
+// What the separator prober is for:
+// The cheapest way to translate subtitles is to glue MANY captions into ONE
+// request, joined by a separator token (like "###"), and split them apart
+// afterwards - this preserves the 1:1 cue mapping and costs far fewer
+// requests. The catch: DeepL's engine sometimes eats or mangles such
+// tokens, which would silently merge or lose captions.
+// The prober runs a handful of small test translations ("canaries") to find
+// a separator the engine provably keeps intact for your target language -
+// before your real file is trusted to it.
+//
+// Is it necessary? No - translation works without it. If the probe is
+// skipped or fails, the translator picks a best-effort separator and its
+// per-batch recovery absorbs any losses automatically; when no separator
+// survives at all it sends captions individually (slightly more requests).
+// The probe is a cost optimizer, not a prerequisite. It runs once per
+// language, its result is cached in the file below for 30 days, and it
+// can be skipped entirely with the 'no_probe' option (or a fixed
+// separator via 'separator').
 $translator = new CaptionTranslator(
     $client,
     new SeparatorProber($client, __DIR__ . '/var/probe-cache.json'),
@@ -423,6 +447,9 @@ try {
     // API failure after internal retries - $e->getMessage() carries DeepL's X-Trace-ID
 }
 
+// Summary of the run. "mode" tells which strategy was used:
+// "joined" = batches with a verified separator (cheapest),
+// "multi"  = captions sent individually (fallback).
 printf(
     "%d/%d cues, %d billed chars, mode %s%s\n",
     $result->cues_translated,
@@ -432,14 +459,53 @@ printf(
     $result->separator !== null ? " ({$result->separator})" : '',
 );
 
+// Text-quality issues DeepL caused (and the tool retried) are listed here,
+// never silent. Empty on a clean run.
 foreach ($result->warnings as $warning) {
-    error_log("subtitle warning: {$warning}");   // surfaced, never silent
+    error_log("subtitle warning: {$warning}");
 }
 ```
 
 That's the whole integration. Batching, separator probing, recovery and
 quality gates are all inside `translateFile` — you get one call, one
 result object, and an output file whose timings are the input's timings.
+
+### Translate to a string (no output file)
+
+If you don't want a second file on disk — the result goes into an HTTP
+response, a database, or further in-memory processing — use
+`translateToString()`. It takes everything except the output path and
+returns the complete translated subtitle content as a string:
+
+```php
+use DeeplSrtTranslator\CaptionTranslator;
+use DeeplSrtTranslator\DeeplClient;
+use DeeplSrtTranslator\SeparatorProber;
+
+$client = new DeeplClient(getenv('DEEPL_API_KEY'));   // host auto-detected (":fx" -> free API)
+$translator = new CaptionTranslator(
+    $client,
+    new SeparatorProber($client, __DIR__ . '/var/probe-cache.json'),
+);
+
+// no output path - the translated subtitle file comes back as a string
+// (same format as the input, timings untouched). The optional $result
+// reference collects the same stats and warnings translateFile() returns:
+$content = $translator->translateToString('in.srt', 'DE', 'EN', [], $result);
+
+// serve it, store it, transform it - it is just subtitle text:
+header('Content-Type: application/x-subrip; charset=utf-8');
+echo $content;
+
+printf("%d cues, %d billed chars\n", $result->cues_translated, $result->billed_characters);
+foreach ($result->warnings as $warning) {
+    error_log("subtitle warning: {$warning}");
+}
+```
+
+Everything else works exactly as with `translateFile()` — same options
+(the output format follows the input extension unless you pass
+`output_format`), same errors, same quality gates.
 
 ### The result object
 

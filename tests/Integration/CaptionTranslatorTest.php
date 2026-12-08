@@ -10,6 +10,7 @@ use DeeplSrtTranslator\DeeplClient;
 use DeeplSrtTranslator\DeeplQuotaExceededException;
 use DeeplSrtTranslator\SeparatorProber;
 use DeeplSrtTranslator\SubtitlesBridge;
+use DeeplSrtTranslator\TranslationResult;
 use DeeplSrtTranslator\Tests\MockServer;
 use PHPUnit\Framework\TestCase;
 
@@ -82,6 +83,50 @@ final class CaptionTranslatorTest extends TestCase
         // and the text actually went through the (mock) engine
         self::assertStringStartsWith('»', $outputCues[0]['lines'][0]);
         unlink($output);
+    }
+
+    public function testTranslateToStringReturnsContentWithoutWritingAFile(): void
+    {
+        $input = $this->fixture('basic.srt');
+        $options = ['separator' => '¶', 'retry_identical' => false];
+
+        // reference output: the same translation via translateFile()
+        $output = $this->tempOutput();
+        $this->translator()->translateFile($input, $output, 'DE', 'EN', $options);
+        $fileContent = (string) file_get_contents($output);
+        unlink($output);
+
+        $sentDir = sys_get_temp_dir();
+        $before = scandir($sentDir) ?: [];
+
+        $resultRef = null;
+        $content = $this->translator()->translateToString($input, 'DE', 'EN', $options, $resultRef);
+
+        // the content is exactly what translateFile() would have written
+        self::assertNotSame('', $content);
+        self::assertSame($fileContent, $content);
+
+        // and nothing landed on disk
+        $after = scandir($sentDir) ?: [];
+        self::assertSame($before, $after);
+
+        // the optional by-reference TranslationResult carries the same
+        // stats translateFile() returns
+        self::assertInstanceOf(TranslationResult::class, $resultRef);
+        self::assertSame(8, $resultRef->cues_translated);
+        self::assertSame(8, $resultRef->cues_total);
+        self::assertGreaterThan(0, $resultRef->billed_characters);
+        self::assertSame('joined', $resultRef->mode);
+    }
+
+    public function testTranslateToStringFormatFollowsInputExtension(): void
+    {
+        $content = $this->translator()->translateToString($this->fixture('basic.vtt'), 'DE', 'EN', [
+            'separator' => '¶',
+            'retry_identical' => false,
+        ]);
+
+        self::assertStringStartsWith('WEBVTT', $content);
     }
 
     public function testOnlyCaptionTextIsEverSent(): void

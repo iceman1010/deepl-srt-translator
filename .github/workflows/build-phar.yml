@@ -1,4 +1,4 @@
-name: Build PHAR & Create Release
+name: CI
 
 on:
   push:
@@ -87,7 +87,9 @@ jobs:
         run: composer test-legacy
 
   build-phar:
-    name: Build PHAR & Release
+    # Title must only say "Build PHAR" in runs where a build actually happens;
+    # on normal pushes (tests only) it states plainly that nothing was built.
+    name: ${{ (github.event_name == 'workflow_dispatch' || needs.check-version.outputs.changed == 'true') && 'Build PHAR & release' || 'Version unchanged - no PHAR build' }}
     needs: [check-version, tests, legacy]
     # Only build when VERSION moved past the latest released tag.
     # workflow_dispatch is the explicit force-rebuild escape hatch.
