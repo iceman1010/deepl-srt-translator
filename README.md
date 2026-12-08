@@ -464,6 +464,12 @@ printf(
 foreach ($result->warnings as $warning) {
     error_log("subtitle warning: {$warning}");
 }
+
+// Don't want an output file on disk? translateToString() takes everything
+// except the output path and returns the complete translated subtitle
+// content as a string (same options, same $result stats via the last
+// argument - see the section below):
+$content = $translator->translateToString('in.srt', 'DE', 'EN', [], $result);
 ```
 
 That's the whole integration. Batching, separator probing, recovery and
