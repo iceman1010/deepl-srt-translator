@@ -10,7 +10,7 @@ namespace DeeplSrtTranslator;
  *
  * DeepL specifics:
  *  - target_lang requires regional variants for English and Portuguese
- *    (EN-GB / EN-US, PT-BR / PT-PT); "EN"/"PT" are not valid targets.
+ *    ("EN-US / EN-GB, PT-BR / PT-PT); "EN"/"PT" are not valid targets.
  *  - source_lang accepts the base codes (EN, PT) and may be omitted entirely
  *    ("auto") so DeepL detects the language per request.
  *
@@ -24,7 +24,7 @@ final class LangCodes
      */
     private const TARGETS = [
         'ar' => 'AR', 'bg' => 'BG', 'cs' => 'CS', 'da' => 'DA', 'de' => 'DE', 'el' => 'EL',
-        'en' => 'EN-GB', 'en-gb' => 'EN-GB', 'en-us' => 'EN-US',
+        'en' => 'EN-US', 'en-gb' => 'EN-GB', 'en-us' => 'EN-US',
         'es' => 'ES', 'et' => 'ET', 'fi' => 'FI', 'fr' => 'FR', 'hu' => 'HU', 'id' => 'ID',
         'it' => 'IT', 'ja' => 'JA', 'ko' => 'KO', 'lt' => 'LT', 'lv' => 'LV',
         'nb' => 'NB', 'no' => 'NB', 'nl' => 'NL', 'pl' => 'PL',
@@ -65,6 +65,28 @@ final class LangCodes
             return $upper;
         }
 
+        // flexible fallback via whitecube/lingua: language names ("German"),
+        // native names ("Deutsch"), unusual spellings. First try the
+        // canonical W3C form against the snapshot ...
+        $canonical = self::linguaCanonical($normalized);
+        if ($canonical !== null && isset(self::TARGETS[$canonical])) {
+            return self::TARGETS[$canonical];
+        }
+
+        // ... then the ISO-639-3 code: DeepL's newer target languages use
+        // exactly those lowercase three-letter codes ("ace"); macro-language
+        // results like "zho + 13" collapse to their base code
+        if ($canonical !== null) {
+            try {
+                $iso3 = strtolower(trim(explode(' +', (string) \WhiteCube\Lingua\Service::create($normalized)->toISO_639_3())[0]));
+                if (preg_match('/^[a-z]{3}$/', $iso3) === 1) {
+                    return $iso3;
+                }
+            } catch (\Throwable) {
+                // fall through to the error below
+            }
+        }
+
         throw new \InvalidArgumentException(sprintf(
             "unsupported target language \"%s\". Supported: %s. Run the `languages` command for the live list.",
             $code,
@@ -94,11 +116,35 @@ final class LangCodes
             return $upper;
         }
 
+        // flexible fallback via whitecube/lingua: names and native names
+        // ("German", "nederlands") resolved to their canonical code first
+        $canonical = self::linguaCanonical($normalized);
+        if ($canonical !== null && isset(self::SOURCES[$canonical])) {
+            return self::SOURCES[$canonical];
+        }
+
         throw new \InvalidArgumentException(sprintf(
             "unsupported source language \"%s\". Supported: %s (or \"auto\").",
             $code,
             implode(' ', array_unique(array_values(self::SOURCES))),
         ));
+    }
+
+    /**
+     * Best-effort canonicalization through whitecube/lingua: accepts language
+     * names ("German"), native names ("Deutsch"), W3C/BCP-47 strings and
+     * PHP locale strings. Returns a normalized snapshot lookup key
+     * (lowercase, dashes) or null when Lingua cannot identify the input.
+     */
+    private static function linguaCanonical(string $code): ?string
+    {
+        try {
+            $canonical = self::normalize((string) \WhiteCube\Lingua\Service::create($code)->toW3C());
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return $canonical !== '' ? $canonical : null;
     }
 
     public static function isSupportedTarget(string $code): bool

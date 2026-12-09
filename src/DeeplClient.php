@@ -179,9 +179,11 @@ final class DeeplClient
     }
 
     /**
-     * GET /v3/languages - live language list for a resource.
+     * GET /v3/languages - live language list for a resource. Each entry has
+     * at least 'lang' and 'name'; the API adds 'usable_as_source' /
+     * 'usable_as_target' flags and 'features' depending on the resource.
      *
-     * @return list<array{language: string, name: string, ...}>
+     * @return list<array{lang: string, name: string, ...}>
      * @throws DeeplException
      */
     public function languages(string $resource = 'translate_text'): array
@@ -190,6 +192,26 @@ final class DeeplClient
         $json = $this->decodeJson($raw['body']);
 
         return is_array($json) ? $json : [];
+    }
+
+    /**
+     * GET /v3/languages - just the language codes DeepL currently supports,
+     * as a plain list (e.g. ['ace', 'af', ..., 'DE', 'EN-GB', ...]).
+     *
+     * @return list<string>
+     * @throws DeeplException
+     */
+    public function languageCodes(string $resource = 'translate_text'): array
+    {
+        $codes = [];
+        foreach ($this->languages($resource) as $language) {
+            $code = is_array($language) ? ($language['lang'] ?? null) : null;
+            if (is_string($code) && $code !== '') {
+                $codes[] = $code;
+            }
+        }
+
+        return $codes;
     }
 
     /**

@@ -54,7 +54,7 @@ use DeeplSrtTranslator\UsageJournal;
 
 const VALUE_OPTIONS = [
     'env-file', 'target-lang', 'source-lang', 'mode', 'separator', 'formality', 'glossary-id',
-    'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-chars-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
+    'model-type', 'tag-handling', 'context-chars', 'max-cues-per-chunk', 'max-chars-per-chunk', 'max-texts-per-request', 'max-payload-bytes',
     'output-format', 'timeout', 'max-retries', 'host', 'api-key', 'probe-targets', 'split-sentences',
     'targets', 'target-variant-en', 'target-variant-pt', 'retry-identical', 'retry-script-anomaly', 'usage-log',
 ];
@@ -172,18 +172,22 @@ Usage:
   deepl-srt-translate translate <input.srt|input.vtt> <output> --target-lang=<lang> [options]
   deepl-srt-translate probe    [--targets=DE,FR,NL,SL] [--force]
   deepl-srt-translate usage [--account]
-  deepl-srt-translate languages
+  deepl-srt-translate languages [--codes]
   deepl-srt-translate version
   deepl-srt-translate help
 
   --account               with `usage`: print only the raw DeepL account-usage
                           response (the /v2/usage endpoint), nothing else
 
+  --codes                 with `languages`: print only the language codes
+                          DeepL currently supports, one per line
+
   --update[=1.2.3]        PHAR only: self-update to the latest (or given)
                           GitHub release of this tool
 
 Translate options:
-  --target-lang=de        target language (required; e.g. en, en-US, sl, PT-BR)
+  --target-lang=de        target language (required; codes like en, en-US, sl,
+                          PT-BR but also names like German or Deutsch work)
   --source-lang=en|auto   source language; omit/auto = DeepL auto-detect
   --mode=joined|multi     batching strategy (default: joined; multi = 50-text array)
   --separator="¶"         force the caption-boundary separator (\\n, \\u2417, ...)
@@ -198,6 +202,9 @@ Translate options:
                           cross-script chimeras like en->nl "toxкологически"
                           (default: 1)
   --formality=more|less   DeepL formality option
+  --model-type=latency_optimized|quality_optimized
+                          DeepL model choice: quality_optimized = best quality,
+                          slower; default latency_optimized
   --glossary-id=<id>      apply a DeepL glossary
   --tag-handling=html|xml enable tag handling (only useful with formats the
                           subtitle parser does not already strip)
@@ -276,7 +283,7 @@ function build_client(array $options, bool $requireKey): DeeplClient
  */
 function resolve_target_lang(array $options, string $raw): string
 {
-    $variantEn = strtoupper(cfg($options, 'target-variant-en', 'DEEPL_TARGET_VARIANT_EN', 'EN-GB') ?? 'EN-GB');
+    $variantEn = strtoupper(cfg($options, 'target-variant-en', 'DEEPL_TARGET_VARIANT_EN', 'EN-US') ?? 'EN-US');
     $variantPt = strtoupper(cfg($options, 'target-variant-pt', 'DEEPL_TARGET_VARIANT_PT', 'PT-BR') ?? 'PT-BR');
     $normalized = str_replace('_', '-', strtolower(trim($raw)));
     if ($normalized === 'en' && in_array($variantEn, ['EN-GB', 'EN-US'], true)) {
@@ -455,9 +462,12 @@ switch ($command) {
             'output_format' => isset($options['output-format']) ? (string) $options['output-format'] : null,
             'dry_run' => $dryRun,
         ];
-        foreach (['formality' => 'formality', 'glossary-id' => 'glossary_id', 'tag-handling' => 'tag_handling', 'split-sentences' => 'split_sentences'] as $opt => $key) {
+        foreach (['formality' => 'formality', 'glossary-id' => 'glossary_id', 'tag-handling' => 'tag_handling', 'split-sentences' => 'split_sentences', 'model-type' => 'model_type'] as $opt => $key) {
             $value = cfg($options, $opt);
             if ($value !== null) {
+                if ($opt === 'model-type' && !in_array($value, ['latency_optimized', 'quality_optimized'], true)) {
+                    fail("invalid --model-type \"{$value}\" (allowed: latency_optimized, quality_optimized)", EXIT_USAGE, $asJson);
+                }
                 $translatorOptions[$key] = $value;
             }
         }
@@ -567,13 +577,23 @@ switch ($command) {
         } catch (DeeplException $e) {
             fail('language query failed: ' . $e->getMessage(), EXIT_FAILURE, $asJson);
         }
+        if (!empty($options['codes'])) {
+            // just the codes DeepL currently supports, one per line
+            foreach ($languages as $language) {
+                $code = is_array($language) ? ($language['lang'] ?? null) : null;
+                if (is_string($code) && $code !== '') {
+                    echo $code, "\n";
+                }
+            }
+            exit(EXIT_OK);
+        }
         if ($asJson) {
             echo json_encode(['ok' => true, 'languages' => $languages], JSON_PRETTY_PRINT) . "\n";
             exit(EXIT_OK);
         }
         foreach ($languages as $language) {
             if (is_array($language)) {
-                printf("  %-8s %s\n", $language['language'] ?? '?', $language['name'] ?? '');
+                printf("  %-8s %s\n", $language['lang'] ?? '?', $language['name'] ?? '');
             }
         }
         exit(EXIT_OK);

@@ -15,7 +15,7 @@ final class LangCodesTest extends TestCase
         self::assertSame('DE', LangCodes::target('de'));
         self::assertSame('SL', LangCodes::target('sl'));
         self::assertSame('FR', LangCodes::target('fr'));
-        self::assertSame('EN-GB', LangCodes::target('en'));
+        self::assertSame('EN-US', LangCodes::target('en'));
         self::assertSame('EN-US', LangCodes::target('en-us'));
         self::assertSame('PT-BR', LangCodes::target('pt'));
         self::assertSame('PT-PT', LangCodes::target('pt-pt'));
@@ -49,6 +49,26 @@ final class LangCodesTest extends TestCase
     {
         self::assertSame('EN-US', LangCodes::target('EN-US'));
         self::assertSame('PT-PT', LangCodes::target('PT-PT'));
+    }
+
+    public function testAcceptsLanguageNamesViaLingua(): void
+    {
+        // English names
+        self::assertSame('DE', LangCodes::target('German'));
+        self::assertSame('FR', LangCodes::target('french'));
+        self::assertSame('JA', LangCodes::target('japanese'));
+        // native names
+        self::assertSame('DE', LangCodes::target('Deutsch'));
+        self::assertSame('NL', LangCodes::target('nederlands'));
+        // same flexibility for the source language
+        self::assertSame('DE', LangCodes::source('German'));
+        self::assertSame('NL', LangCodes::source('nederlands'));
+    }
+
+    public function testRejectsUnresolvableLanguageStrings(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        LangCodes::target('American English');
     }
 
     public function testRejectsUnsupportedTargetWithHelpfulMessage(): void

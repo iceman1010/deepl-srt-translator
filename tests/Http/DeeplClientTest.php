@@ -60,6 +60,15 @@ final class DeeplClientTest extends TestCase
         self::assertTrue($body['preserve_formatting']);
         self::assertSame('some context', $body['context']);
         self::assertSame('nonewlines', $body['split_sentences']);
+        self::assertArrayNotHasKey('model_type', $body); // not set: omitted, API default applies
+    }
+
+    public function testModelTypeIsForwarded(): void
+    {
+        $this->client()->translate(['a text'], 'DE', 'EN', ['model_type' => 'quality_optimized']);
+
+        $body = MockServer::state()['last_request']['body'];
+        self::assertSame('quality_optimized', $body['model_type']);
     }
 
     public function testAuthErrorsCarryStatusAndTrace(): void
@@ -150,7 +159,15 @@ final class DeeplClientTest extends TestCase
         $languages = $this->client()->languages();
 
         self::assertIsArray($languages);
-        self::assertContains('DE', array_column($languages, 'language'));
+        // the real /v3/languages response keys entries by 'lang'
+        self::assertContains('DE', array_column($languages, 'lang'));
+    }
+
+    public function testLanguageCodesReturnsPlainCodeList(): void
+    {
+        $codes = $this->client()->languageCodes();
+
+        self::assertSame(['DE', 'EN-GB', 'EN-US', 'SL', 'FR'], $codes);
     }
 
     public function testFreeKeySelectsFreeHost(): void

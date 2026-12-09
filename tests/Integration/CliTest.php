@@ -141,6 +141,54 @@ final class CliTest extends TestCase
         unlink($output);
     }
 
+    public function testModelTypeOptionReachesTheApiRequest(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--model-type=quality_optimized']);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame('quality_optimized', MockServer::state()['last_request']['body']['model_type'] ?? null);
+        unlink($output);
+    }
+
+    public function testInvalidModelTypeIsRejectedBeforeAnyApiCall(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--model-type=best']);
+
+        self::assertSame(2, $result['exit']); // EXIT_USAGE
+        self::assertStringContainsString('invalid --model-type', $result['stderr']);
+        self::assertSame(0, MockServer::state()['counters']['translate_hits'] ?? 0);
+    }
+
+    public function testBareEnglishTargetDefaultsToEnUs(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--target-lang=en']);
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame('EN-US', MockServer::state()['last_request']['body']['target_lang']);
+
+        // the explicit --target-variant-en override still wins
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--target-lang=en', '--target-variant-en=EN-GB']);
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame('EN-GB', MockServer::state()['last_request']['body']['target_lang']);
+        unlink($output);
+    }
+
+    public function testLanguageNamesAreAcceptedAsTargetLang(): void
+    {
+        $output = $this->tempOutput();
+
+        $result = $this->runTranslate($this->fixture('basic.srt'), $output, ['--target-lang=German']);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame('DE', MockServer::state()['last_request']['body']['target_lang']);
+        unlink($output);
+    }
+
     public function testJsonSummaryIsMachineReadable(): void
     {
         $output = $this->tempOutput();
@@ -258,6 +306,17 @@ final class CliTest extends TestCase
         self::assertSame(0, $result['exit'], $result['stderr']);
         self::assertStringContainsString('DE', $result['stdout']);
         self::assertStringContainsString('Slovenian', $result['stdout']);
+        // the real /v3/languages response uses the 'lang' key - the table
+        // must show codes, not '?'
+        self::assertStringNotContainsString('  ?', $result['stdout']);
+    }
+
+    public function testLanguagesCodesFlagPrintsOnlyCodes(): void
+    {
+        $result = $this->runCli(['languages', '--codes', '--api-key=mock-key', '--host=' . MockServer::url(), '--env-file=' . $this->scratch('no.env')]);
+
+        self::assertSame(0, $result['exit'], $result['stderr']);
+        self::assertSame(['DE', 'EN-GB', 'EN-US', 'SL', 'FR'], explode("\n", rtrim($result['stdout'], "\n")));
     }
 
     public function testProbeCommandReportsTheChosenSeparator(): void

@@ -82,12 +82,13 @@ if ($method === 'GET' && $path === '/v2/usage') {
 }
 
 if ($method === 'GET' && $path === '/v3/languages') {
+    // shape mirrors the real /v3/languages response (key is 'lang')
     respond(200, [
-        ['language' => 'DE', 'name' => 'German'],
-        ['language' => 'EN-GB', 'name' => 'English (British)'],
-        ['language' => 'EN-US', 'name' => 'English (American)'],
-        ['language' => 'SL', 'name' => 'Slovenian'],
-        ['language' => 'FR', 'name' => 'French'],
+        ['lang' => 'DE', 'name' => 'German', 'status' => 'stable', 'usable_as_source' => 1, 'usable_as_target' => 1, 'features' => []],
+        ['lang' => 'EN-GB', 'name' => 'English (British)', 'status' => 'stable', 'usable_as_source' => 1, 'usable_as_target' => 1, 'features' => []],
+        ['lang' => 'EN-US', 'name' => 'English (American)', 'status' => 'stable', 'usable_as_source' => 1, 'usable_as_target' => 1, 'features' => []],
+        ['lang' => 'SL', 'name' => 'Slovenian', 'status' => 'stable', 'usable_as_source' => 1, 'usable_as_target' => 1, 'features' => []],
+        ['lang' => 'FR', 'name' => 'French', 'status' => 'stable', 'usable_as_source' => 1, 'usable_as_target' => 1, 'features' => []],
     ]);
 }
 

@@ -119,6 +119,19 @@ final class CaptionTranslatorTest extends TestCase
         self::assertSame('joined', $resultRef->mode);
     }
 
+    public function testSourceLanguageAutoEqualsNull(): void
+    {
+        $input = $this->fixture('basic.srt');
+        $options = ['separator' => '¶', 'retry_identical' => false];
+
+        $withNull = $this->translator()->translateToString($input, 'DE', null, $options);
+        self::assertNotSame('', $withNull);
+
+        // 'auto' (any case) must behave exactly like null: auto-detection
+        self::assertSame($withNull, $this->translator()->translateToString($input, 'DE', 'auto', $options));
+        self::assertSame($withNull, $this->translator()->translateToString($input, 'DE', 'AUTO', $options));
+    }
+
     public function testTranslateToStringFormatFollowsInputExtension(): void
     {
         $content = $this->translator()->translateToString($this->fixture('basic.vtt'), 'DE', 'EN', [
@@ -649,6 +662,18 @@ final class CaptionTranslatorTest extends TestCase
 
         $warnings = implode("\n", $result->toArray()['warnings']);
         self::assertStringContainsString('are the same', $warnings);
+        unlink($output);
+    }
+
+    public function testBareEnglishTargetMapsToEnUs(): void
+    {
+        $output = $this->tempOutput();
+
+        $this->translator()->translateFile($this->fixture('basic.srt'), $output, 'en', null, ['separator' => '¶']);
+
+        // bare 'en' (any case) resolves to the US variant by default
+        $body = MockServer::state()['last_request']['body'];
+        self::assertSame('EN-US', $body['target_lang']);
         unlink($output);
     }
 

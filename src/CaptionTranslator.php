@@ -57,6 +57,7 @@ final class CaptionTranslator
      *     formality?: string,
      *     glossary_id?: string,
      *     tag_handling?: string,
+     *     model_type?: string,  // 'latency_optimized' (default) or 'quality_optimized'
      *     output_format?: ?string,
      *     dry_run?: bool,
      * } $options
@@ -70,6 +71,8 @@ final class CaptionTranslator
     /**
      * Translate a subtitle file; the output keeps the input's cue timings
      * 1:1 (empty-text cues are dropped - see README) and format.
+     *
+     * $sourceLang: null or 'auto' = DeepL detects the input language.
      *
      * @throws SubtitleParseException
      * @throws DeeplException
@@ -91,6 +94,8 @@ final class CaptionTranslator
      * as a string instead of writing an output file - same translation,
      * same 1:1 cue mapping, just no second file on disk. The container
      * format follows the input extension (or the 'output_format' option).
+     *
+     * $sourceLang: null or 'auto' = DeepL detects the input language.
      *
      * The optional $result parameter receives the same TranslationResult
      * translateFile() returns - pass a variable to get the warning list
@@ -130,6 +135,25 @@ final class CaptionTranslator
         ?string $sourceLang,
         array $options,
     ): array {
+        // 'auto' (any case) is accepted as an explicit spelling of
+        // auto-detection - identical to null, mirroring the CLI's
+        // --source-lang=auto handling (LangCodes::source()).
+        if (is_string($sourceLang) && strcasecmp(trim($sourceLang), 'auto') === 0) {
+            $sourceLang = null;
+        }
+
+        // Normalize known target spellings to DeepL-style codes: 'en' becomes
+        // 'EN-US' (the default English variant), 'en_gb' becomes 'EN-GB', etc.
+        // Codes outside the static snapshot (DeepL's newer languages) pass
+        // through unchanged - the API is the authority for the live list.
+        if (is_string($targetLang) && $targetLang !== '') {
+            try {
+                $targetLang = LangCodes::target($targetLang);
+            } catch (\InvalidArgumentException) {
+                // unknown to the snapshot: send as-is, DeepL validates
+            }
+        }
+
         $bridge = new SubtitlesBridge();
         $cues = $bridge->load($inputPath);
         $inputFormat = strtolower(pathinfo($inputPath, PATHINFO_EXTENSION));

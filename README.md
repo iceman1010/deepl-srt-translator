@@ -104,7 +104,8 @@ deepl-srt-translate translate in.srt out.srt -t de --dry-run # cost estimate onl
 deepl-srt-translate translate input.srt output.de.srt -t de   # the main thing
 deepl-srt-translate usage            # your DeepL account counter (+ journal if enabled)
 deepl-srt-translate usage --account  # raw account-usage JSON from DeepL
-deepl-srt-translate languages        # languages DeepL currently supports
+deepl-srt-translate languages        # languages DeepL currently supports (live from DeepL)
+deepl-srt-translate languages --codes   # just the codes, one per line
 deepl-srt-translate probe            # verify separators ahead of a big job (optional)
 deepl-srt-translate version          # print the version
 deepl-srt-translate help             # full reference of every option
@@ -118,9 +119,10 @@ The everyday flags:
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--target-lang=<lang>` (`-t`) | *(required)* | target language: `de`, `en-US`, `pt-BR`, … (`en` → `EN-GB`, `pt` → `PT-BR` by default) |
+| `--target-lang=<lang>` (`-t`) | *(required)* | target language: `de`, `en-US`, `pt-BR`, … — names also work (`German`, `Deutsch`, `japanese`); `en` → `EN-US`, `pt` → `PT-BR` by default; `--target-variant-en=EN-GB` switches English to British |
 | `--source-lang=<lang>` (`-s`) | auto-detect | input language |
 | `--formality=more\|less` (`-f`) | DeepL default | tone, where the target language supports it |
+| `--model-type=latency_optimized\|quality_optimized` | `latency_optimized` | `quality_optimized` = DeepL's best model, slower |
 | `--output-format=srt\|vtt` (`-o`) | output file's extension | force the container format |
 | `--dry-run` (`-d`) | off | cost estimate only — no API call, no output file |
 | `--json` (`-j`) | off | machine-readable summary instead of text |
@@ -228,40 +230,57 @@ as `ai-opensubtitles/deepl-srt-translator`.
 
 ### Translate a file
 
+A complete, runnable script. The only thing you need besides it is your API
+key in the `DEEPL_API_KEY` environment variable:
+
 ```php
+<?php
+require 'vendor/autoload.php';
+
 use DeeplSrtTranslator\CaptionTranslator;
 use DeeplSrtTranslator\DeeplClient;
+use DeeplSrtTranslator\DeeplException;
+use DeeplSrtTranslator\SubtitleParseException;
 
-// a tiny test file so this example runs as-is - only your API key needed:
-$in  = sys_get_temp_dir() . '/demo.srt';
-$out = sys_get_temp_dir() . '/demo.de.srt';
-file_put_contents($in, "1\n00:00:01,000 --> 00:00:03,500\nWhere are the keys?\n\n2\n00:00:03,600 --> 00:00:05,000\nSee you tomorrow.\n");
+// Step 0: create a demo subtitle file - in your own code, point $inputFile
+// at any .srt or .vtt file and skip this.
+$inputFile = 'demo.srt';
+file_put_contents($inputFile,
+    "1\n00:00:01,000 --> 00:00:03,500\nWhere are the keys?\n\n" .
+    "2\n00:00:03,600 --> 00:00:05,000\nSee you tomorrow.\n");
 
-$targetLang = 'DE';   // translate into German
-$sourceLang = null;   // null = DeepL detects the input language automatically
+// Step 1: what should be translated where?
+$outputFile     = 'demo.german.srt';
+$targetLanguage = 'DE';   // German - codes ("EN", "EN-US", "pt-BR") or names ("German", "japanese")
+$sourceLanguage = 'auto'; // 'auto' or null = DeepL detects the input language itself
 
-// with a free-plan key (ending in ":fx") the free-API host is picked automatically
+// Step 2: set up the translator.
+// The API key is read from the environment; a free-plan key (ending in ":fx")
+// automatically uses DeepL's free API.
 $translator = new CaptionTranslator(new DeeplClient(getenv('DEEPL_API_KEY')));
 
+// Step 3: translate. The output file keeps every cue timing of the input,
+// only the text changes.
 try {
-    $result = $translator->translateFile($in, $out, $targetLang, $sourceLang, [
-        'formality' => 'less',
-    ]);
-} catch (\DeeplSrtTranslator\SubtitleParseException $e) {
-    // malformed input file - $e->getMessage() says where
-} catch (\DeeplSrtTranslator\DeeplQuotaExceededException $e) {
-    // DeepL account exhausted (HTTP 456) - never retried
-} catch (\DeeplSrtTranslator\DeeplException $e) {
-    // API failure after automatic retries
+    $result = $translator->translateFile($inputFile, $outputFile, $targetLanguage, $sourceLanguage);
+} catch (SubtitleParseException $e) {
+    exit("invalid subtitle file: {$e->getMessage()}\n");
+} catch (DeeplException $e) {
+    exit("translation failed: {$e->getMessage()}\n");
 }
 
-printf("%d/%d cues, %d billed chars\n", $result->cues_translated, $result->cues_total, $result->billed_characters);
-// prints: 2/2 cues, 39 billed chars
+// Step 4: done. Check the summary.
+echo "Translated {$result->cues_translated}/{$result->cues_total} cues into {$outputFile}\n";
+echo "Billed characters: {$result->billed_characters}\n";
 
-// prefer the content as a string instead of a file on disk? translateToString()
-// takes everything except the output path; the last argument receives the same
-// result object as translateFile():
-$content = $translator->translateToString($in, $targetLang, $sourceLang, [], $result);
+// anything DeepL got wrong was retried automatically; leftovers show up here:
+foreach ($result->warnings as $warning) {
+    echo "warning: {$warning}\n";
+}
+
+// Step 5 (optional): need the content as a string instead of a file? The last
+// argument receives the same result object as translateFile():
+$content = $translator->translateToString($inputFile, $targetLanguage, $sourceLanguage, [], $result);
 ```
 
 That's the whole integration — batching, recovery and quality gates all
@@ -269,16 +288,16 @@ happen inside `translateFile()`.
 
 ### Get the result as a string (no output file)
 
-```php
-// using the demo file and languages from the example above; $result receives
-// the same stats and warnings as translateFile():
-$content = $translator->translateToString($in, $targetLang, $sourceLang, [], $result);
-// $content is the complete translated subtitle file (same format as the
-// input, timings untouched) - serve it, store it, transform it
-```
+Step 5 above already shows `translateToString()`: it takes everything except
+the output path and returns the complete translated subtitle content —
+timings untouched, same format as the input. On a website the string can go
+straight to the browser as a download:
 
-Takes everything except the output path. The optional last argument
-receives the same result object as `translateFile()`.
+```php
+header('Content-Type: application/x-subrip; charset=utf-8');
+header('Content-Disposition: attachment; filename="movie.german.srt"');
+echo $content;
+```
 
 ### The result object
 
@@ -291,7 +310,7 @@ receives the same result object as `translateFile()`.
 | `detected_source_languages` | what DeepL observed (when auto-detecting) |
 | `warnings` | text-quality issues DeepL caused, retried automatically — never silent |
 | `input_file`, `output_file`, `format` | what was translated where |
-| `target_language`, `source_language` | as you declared them |
+| `target_language`, `source_language` | as you declared them (`source_language` is `null` when auto-detecting) |
 | `elapsed_seconds` | wall time |
 
 Everything is also available as an array via `$result->toArray()`.
@@ -309,6 +328,31 @@ Same options as the CLI, as array keys in `translateFile()`/`translateToString()
 | `context_chars` | `--context-chars` | `formality` | `--formality` |
 | `output_format` | `--output-format` | `glossary_id` | `--glossary-id` |
 | `dry_run` | `--dry-run` | `tag_handling` | `--tag-handling` |
+| `model_type` | `--model-type` | | |
+
+### Translation model: quality vs speed (optional)
+
+DeepL runs two translation engines behind the same API. The default is the
+fast one; `model_type => 'quality_optimized'` asks for DeepL's best model.
+It changes quality and speed only — the same languages are supported, and
+billing is identical (per character, both models, verified on a live run:
+this demo file billed 39 characters either way).
+
+```php
+// any translateFile()/translateToString() call takes the option:
+$result = $translator->translateFile($inputFile, $outputFile, $targetLanguage, $sourceLanguage, [
+    'model_type' => 'quality_optimized',   // best quality, slower responses
+]);
+```
+
+CLI equivalent: `--model-type=quality_optimized` (invalid values are
+rejected before any API call).
+
+When it's worth it: the harder language pairs gain the most — DeepL's own
+measurements show up to 1.7× better translations for EN↔Japanese/Chinese
+with the quality model, vs 1.4× for EN↔German. For English→Western
+European targets the default is already excellent; you pay for
+`quality_optimized` with time, not money.
 
 ### Account usage from PHP
 
